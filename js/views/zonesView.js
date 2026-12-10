@@ -2,7 +2,7 @@ import { AppState } from '../core/state.js';
 import { escapeHtml } from '../core/escapeHtml.js';
 import { goToTournament } from '../core/tournamentRoute.js';
 import { DataManager } from '../data/dataManager.js';
-import { CompetitionEngine, ReclassificationEngine } from '../engine/index.js';
+import { CompetitionEngine, ReclassificationEngine, ZoneDistributionEngine } from '../engine/index.js';
 import { icon } from '../ui/icons.js';
 import { confirmDialog, promptDialog, showToast } from '../ui/feedback.js';
 
@@ -28,6 +28,12 @@ export const initZonasView = () => {
     const freeTeams = teams.filter(team => !team.zonaId);
     const assignedCount = teams.length - freeTeams.length;
     const interzonalMatches = matches.filter(m => m.interzonal);
+    const hasFinishedMatches = matches.some(m => m.estado === 'finalizado');
+    const proposal = ZoneDistributionEngine.getCategoryProposal(tournamentId, categoryId);
+    const zonesWithTeams = zones.map(zone => ({ zone, teams: teams.filter(t => t.zonaId === zone.id) }));
+    const interzonalPlan = ZoneDistributionEngine.planInterzonalPairings(zonesWithTeams, matches);
+    const matchesProposedStructure = zones.length === proposal.proposedZones.length
+        && zones.every((z, idx) => teams.filter(t => t.zonaId === z.id).length === proposal.proposedZones[idx]?.size);
 
     const pendingSelectOptions = () =>
         '<option value="" selected>Seleccionar zona...</option>'
@@ -58,6 +64,19 @@ export const initZonasView = () => {
         ${!needsZones ? `
             <div class="zones-info-banner">
                 La modalidad <strong>${escapeHtml(formatInfo.definition.name)}</strong> se disputa sin dividir en zonas. Podés pasar directo a <strong>Programación</strong> o cambiar la modalidad en <strong>Equipos</strong>.
+            </div>
+        ` : ''}
+
+        ${needsZones && proposal.canApplyDirectly && proposal.proposedZones.length > 0 && !matchesProposedStructure && !hasFinishedMatches ? `
+            <div class="adaptive-proposal-card" style="margin-bottom: 18px;" role="region" aria-label="Sugerencia automática de zonas">
+                <div class="adaptive-proposal-head">
+                    <div>
+                        <span class="page-eyebrow">ASISTENTE ADAPTATIVO · ${teams.length} EQUIPOS</span>
+                        <h4>Distribución equilibrada recomendada: ${proposal.proposedZones.map(z => `${escapeHtml(z.name)} (${z.size})`).join(' · ')}</h4>
+                        ${proposal.interzonalNote ? `<p class="helper-text" style="margin-top:4px;">${escapeHtml(proposal.interzonalNote)}</p>` : ''}
+                    </div>
+                    <button type="button" id="btn-aplicar-zonas-propuestas" class="btn-primary">Crear y distribuir zonas sugeridas</button>
+                </div>
             </div>
         ` : ''}
 
@@ -165,15 +184,21 @@ export const initZonasView = () => {
         ` : ''}
 
         ${zones.length >= 2 && assignedCount >= 4 ? `
-            <details id="panel-interzonales-zonas" class="collapsible-panel" ${interzonalMatches.length ? 'open' : 'hidden'}>
+            <details id="panel-interzonales-zonas" class="collapsible-panel" ${(interzonalMatches.length || interzonalPlan.pairings.length) ? 'open' : 'hidden'}>
                 <summary>
-                    <span>Cruces interzonales opcionales</span>
+                    <span>Cruces interzonales niveladores</span>
                     <span class="chip-pill chip-blue">${interzonalMatches.length} CREADO${interzonalMatches.length === 1 ? '' : 'S'}</span>
                 </summary>
                 <div class="collapsible-body">
                     <p class="helper-text" style="margin-bottom: 12px;">
                         Si tenés zonas de distinto tamaño, podés sumar cruces interzonales para equilibrar partidos. El resultado suma en la zona propia de cada equipo.
                     </p>
+                    ${interzonalPlan.pairings.length ? `
+                        <div class="zones-info-banner" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+                            <span>Propuesta automática: <strong>${interzonalPlan.pairings.length} cruce${interzonalPlan.pairings.length === 1 ? '' : 's'} interzonal${interzonalPlan.pairings.length === 1 ? '' : 'es'}</strong> (${interzonalPlan.pairings.map(p => `${escapeHtml(p.local.nombre)} vs ${escapeHtml(p.visitante.nombre)}`).join(' · ')}) para que todos jueguen ${interzonalPlan.maxMatchesAfter} partidos.</span>
+                            <button type="button" id="btn-generar-interzonales-auto" class="btn-primary btn-sm">Confirmar interzonales sugeridos</button>
+                        </div>
+                    ` : ''}
                     <form id="form-interzonal-zona" class="form-grid" style="grid-template-columns: minmax(200px, 1fr) minmax(200px, 1fr) auto;">
                         <label class="form-field">Equipo A
                             <select id="interzonal-local" required>
@@ -365,6 +390,37 @@ export const initZonasView = () => {
     updateSeedStatus();
     drawButton?.addEventListener('click', runDraw);
     topDrawButton?.addEventListener('click', runDraw);
+
+    panel.querySelector('#btn-aplicar-zonas-propuestas')?.addEventListener('click', async () => {
+        if (zones.length > 0 || matches.length > 0) {
+            const ok = await confirmDialog({
+                title: 'Aplicar distribución equilibrada propuesta',
+                message: `Se ajustará la estructura a ${proposal.proposedZones.length} zonas (${proposal.proposedZones.map(z => `${z.name}: ${z.size}`).join(', ')}) respetando las cabezas de serie fijas. ¿Confirmás?`,
+                confirmLabel: 'Confirmar distribución'
+            });
+            if (!ok) return;
+        }
+        try {
+            const res = CompetitionEngine.applyCompetitionProposal(tournamentId, categoryId, {
+                distributeTeams: true,
+                shuffle: true
+            });
+            showToast(`Zonas creadas y ${res.assignedTeams} equipos distribuidos de forma equilibrada.`, { type: 'success' });
+            initZonasView();
+        } catch (error) {
+            showToast(error.message, { type: 'error' });
+        }
+    });
+
+    panel.querySelector('#btn-generar-interzonales-auto')?.addEventListener('click', () => {
+        try {
+            const res = ReclassificationEngine.generateProposedInterzonals(tournamentId, categoryId, { confirmImmediately: true });
+            showToast(`Se agregaron ${res.created.length} partido(s) interzonal(es) niveladores.`, { type: 'success' });
+            initZonasView();
+        } catch (error) {
+            showToast(error.message, { type: 'error' });
+        }
+    });
 
     panel.querySelector('#form-interzonal-zona')?.addEventListener('submit', event => {
         event.preventDefault();
