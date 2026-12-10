@@ -127,6 +127,21 @@ export const initStandingsView = () => {
         }));
     }
 
+    if (standingsData.subZones && standingsData.subZones.length) {
+        standingsData.subZones.forEach(sub => {
+            const subSubtitle = sub.tier === 'campeonato'
+                ? `${sub.name} · Clasifican a Semifinales`
+                : `${sub.name} · Define puestos directos por tabla`;
+            exportSections.push({ title: `2.ª Fase — ${sub.name}`, rows: sub.standings });
+            cardsMarkup.push(renderTableCard({
+                title: subSubtitle,
+                showCardHeader: true,
+                rows: sub.standings,
+                cutLine: sub.tier === 'campeonato' ? 2 : 0
+            }));
+        });
+    }
+
     if (standingsData.byZone.length > 1) {
         const perZoneCut = config.qualificationMode === 'per_zone' ? Number(config.qualifiersPerZone || 0) : 0;
         standingsData.byZone.forEach(({ zone, standings }) => {
