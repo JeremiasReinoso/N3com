@@ -13,6 +13,7 @@ import { QualificationEngine } from './qualificationEngine.js';
 import { KnockoutEngine } from './knockoutEngine.js';
 import { FinalStageEngine } from './finalStageEngine.js';
 import { ReclassificationEngine } from './reclassificationEngine.js';
+import { ZoneDistributionEngine } from './zoneDistributionEngine.js';
 
 const resolveStagesForConfig = config => {
     if (config.formatId === 'PERSONALIZADO' && Array.isArray(config.stages)) {
@@ -87,6 +88,7 @@ export const CompetitionEngine = {
     KnockoutEngine,
     FinalStageEngine,
     ReclassificationEngine,
+    ZoneDistributionEngine,
 
     listFormats() {
         return FormatRegistry.list();
@@ -138,6 +140,14 @@ export const CompetitionEngine = {
         }
 
         return { valid: errors.length === 0, errors, warnings, definition, config };
+    },
+
+    buildCompetitionProposal(torneoId, categoriaId, draftConfig = null) {
+        return ZoneDistributionEngine.getCategoryProposal(torneoId, categoriaId, draftConfig);
+    },
+
+    applyCompetitionProposal(torneoId, categoriaId, options = {}) {
+        return ZoneDistributionEngine.applyProposalToCategory(torneoId, categoriaId, options);
     },
 
     generateInitialFixture(torneoId, categoriaId, options = {}) {

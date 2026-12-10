@@ -1,6 +1,7 @@
 import { escapeHtml } from '../core/escapeHtml.js';
-import { CompetitionEngine, FormatRegistry, ValidationEngine } from '../engine/index.js';
-import { showToast } from '../ui/feedback.js';
+import { DataManager } from '../data/dataManager.js';
+import { CompetitionEngine, FormatRegistry, ValidationEngine, ZoneDistributionEngine } from '../engine/index.js';
+import { confirmDialog, showToast } from '../ui/feedback.js';
 import { icon } from '../ui/icons.js';
 
 const STANDINGS_MODE_OPTIONS = [
@@ -15,40 +16,52 @@ const SEEDING_OPTIONS = [
     ['reseed', 'Re-ordenar en cada ronda (tradicional TOP 16)']
 ];
 
-// Plantillas claras de 1 clic para el organizador (incluyendo TOP 16 y esquemas reales Águilas Doradas)
+// Plantillas claras de 1 clic para el organizador (Modelos de referencia Águilas Doradas + formatos clásicos)
 export const TOURNAMENT_MODALITY_PRESETS = Object.freeze([
     {
-        key: 'GARANTIZADOS_ACTUAL',
-        title: 'Formato Actual (Garantizados)',
-        subtitle: 'Mínimo de partidos garantizados por equipo + llaves finales.',
-        build: (guaranteed = 3) => FormatRegistry.createConfig('ZONAS_ELIMINATORIAS', {
-            presetKey: 'GARANTIZADOS_ACTUAL',
-            groupMode: 'guaranteed',
-            guaranteedMatches: Number(guaranteed || 3),
-            qualificationMode: 'general_top_n',
-            qualifiersTotal: 8,
-            seedingMode: 'overall_rank',
-            thirdPlace: true
+        key: 'AGUILAS_50',
+        title: 'Modelo +50 · Campeonato y Estímulo',
+        subtitle: '4 zonas + interzonal → Z1/Z2 Campeonato y Z3 Estímulo + Cruces 1.º al 8.º (se adapta a tus equipos).',
+        build: () => FormatRegistry.createConfig('ZONAS_SUBZONAS', {
+            presetKey: 'AGUILAS_50',
+            groupMode: 'round_robin',
+            subZoneScheme: 'campeonato_estimulo_4z',
+            qualifiersPerZone: 2,
+            thirdPlace: true,
+            placementCrosses: true,
+            autoInterzonals: true
         })
     },
     {
-        key: 'TOP_16',
-        title: 'TOP 16 Clásico',
-        subtitle: 'Fase inicial → Tabla general → 1.º vs 16.º hasta Campeón.',
-        build: (guaranteed = 3) => FormatRegistry.createConfig('ZONAS_ELIMINATORIAS', {
-            presetKey: 'TOP_16',
-            groupMode: 'guaranteed',
-            guaranteedMatches: Number(guaranteed || 3),
-            qualificationMode: 'general_top_n',
-            qualifiersTotal: 16,
-            seedingMode: 'overall_rank',
+        key: 'AGUILAS_60',
+        title: 'Modelo +60 · Triangulares por Puesto',
+        subtitle: '3 zonas todos c/todos → Sub-zonas Z1 a Z6 por puesto + Semis y Finales Z1/Z2 (adaptable).',
+        build: () => FormatRegistry.createConfig('ZONAS_SUBZONAS', {
+            presetKey: 'AGUILAS_60',
+            groupMode: 'round_robin',
+            subZoneScheme: 'triangulares_3z',
+            qualifiersPerZone: 2,
+            thirdPlace: true,
+            placementCrosses: true,
+            autoInterzonals: true
+        })
+    },
+    {
+        key: 'AGUILAS_68',
+        title: 'Modelo +68 · Zona Única + Semifinales',
+        subtitle: 'Zona única todos c/todos → Semis (1.ºv4.º / 2.ºv3.º) y Final; 5.º+ por tabla general.',
+        build: () => FormatRegistry.createConfig('TODOS_CONTRA_TODOS', {
+            presetKey: 'AGUILAS_68',
+            vueltas: 1,
+            includePlayoffs: true,
+            qualifiersTotal: 4,
             thirdPlace: true
         })
     },
     {
         key: 'ZONAS_CLASICO',
-        title: 'Torneo por Zonas',
-        subtitle: 'Todos contra todos en cada zona → Clasifican los mejores.',
+        title: 'Torneo por Zonas + Llaves',
+        subtitle: 'Todos contra todos en cada zona → Clasifican los mejores a eliminatorias.',
         build: () => FormatRegistry.createConfig('ZONAS_ELIMINATORIAS', {
             presetKey: 'ZONAS_CLASICO',
             groupMode: 'round_robin',
@@ -60,34 +73,37 @@ export const TOURNAMENT_MODALITY_PRESETS = Object.freeze([
         })
     },
     {
-        key: 'CAMPEONATO_ESTIMULO',
-        title: 'Campeonato + Estímulo / Triangulares',
-        subtitle: 'Zonas → Sub-zonas por puestos (Z1-Z2 Oro + Z3-Z6 Estímulo) y Finales.',
-        build: () => FormatRegistry.createConfig('ZONAS_SUBZONAS', {
-            presetKey: 'CAMPEONATO_ESTIMULO',
-            groupMode: 'round_robin',
-            subZoneScheme: 'auto',
-            qualifiersPerZone: 2,
-            thirdPlace: true,
-            placementCrosses: true
+        key: 'TOP_16',
+        title: 'TOP 16 Clásico',
+        subtitle: 'Fase inicial → Tabla general → Llave directa con descansos automáticos.',
+        build: (guaranteed = 3) => FormatRegistry.createConfig('ZONAS_ELIMINATORIAS', {
+            presetKey: 'TOP_16',
+            groupMode: 'guaranteed',
+            guaranteedMatches: Number(guaranteed || 3),
+            qualificationMode: 'general_top_n',
+            qualifiersTotal: 16,
+            seedingMode: 'overall_rank',
+            thirdPlace: true
         })
     },
     {
-        key: 'ZONA_UNICA_SEMIS',
-        title: 'Todos contra Todos + Semifinales',
-        subtitle: 'Zona única todos contra todos → Semis (1.ºv4.º / 2.ºv3.º) y Final.',
-        build: () => FormatRegistry.createConfig('TODOS_CONTRA_TODOS', {
-            presetKey: 'ZONA_UNICA_SEMIS',
-            vueltas: 1,
-            includePlayoffs: true,
-            qualifiersTotal: 4,
+        key: 'GARANTIZADOS_ACTUAL',
+        title: 'Partidos Garantizados + Top 8',
+        subtitle: 'Mínimo de partidos garantizados por equipo + cuartos, semis y final.',
+        build: (guaranteed = 3) => FormatRegistry.createConfig('ZONAS_ELIMINATORIAS', {
+            presetKey: 'GARANTIZADOS_ACTUAL',
+            groupMode: 'guaranteed',
+            guaranteedMatches: Number(guaranteed || 3),
+            qualificationMode: 'general_top_n',
+            qualifiersTotal: 8,
+            seedingMode: 'overall_rank',
             thirdPlace: true
         })
     },
     {
         key: 'TODOS_CONTRA_TODOS_PURO',
-        title: 'Todos contra Todos (Tabla directa)',
-        subtitle: 'Liga completa sin eliminatorias; define campeón por tabla.',
+        title: 'Liga Directa (Sin eliminatorias)',
+        subtitle: 'Todos contra todos completo; define campeón directamente por tabla.',
         build: () => FormatRegistry.createConfig('TODOS_CONTRA_TODOS', {
             presetKey: 'TODOS_CONTRA_TODOS_PURO',
             vueltas: 1,
@@ -207,16 +223,53 @@ export const mountCategoryFormatConfigurator = ({ container, tournamentId, categ
     }
 
     const render = () => {
-        const validation = ValidationEngine.validateFormatConfig(draft, {
-            ...(teamCount ? { teamCount } : {}),
-            ...(zoneCount ? { zoneCount } : {})
+        const liveTeams = DataManager.getTeamsByTournamentAndCategory(tournamentId, categoryId);
+        const liveZones = DataManager.getZonesByTournamentAndCategory(tournamentId, categoryId);
+        const proposal = ZoneDistributionEngine.buildCompetitionProposal({
+            teams: liveTeams,
+            zones: liveZones,
+            formatConfig: draft
         });
-        const activeDef = FormatRegistry.get(draft.formatId) || formats[0];
+        const effectiveDraft = proposal.canApplyDirectly ? proposal.effectiveConfig : draft;
+        const validation = ValidationEngine.validateFormatConfig(effectiveDraft, {
+            ...(liveTeams.length ? { teamCount: liveTeams.length } : (teamCount ? { teamCount } : {})),
+            ...(proposal.proposedZones.length ? { zoneCount: proposal.proposedZones.length } : (zoneCount ? { zoneCount } : {}))
+        });
+
+        const proposalMarkup = proposal.teamCount >= 2 ? `
+            <div class="adaptive-proposal-card" role="region" aria-label="Propuesta adaptativa de competencia">
+                <div class="adaptive-proposal-head">
+                    <div>
+                        <span class="page-eyebrow">PROPUESTA ADAPTATIVA · ${proposal.teamCount} EQUIPOS INSCRIPTOS</span>
+                        <h4>Estructura calculada para tu cantidad real de equipos</h4>
+                    </div>
+                    <div class="adaptive-proposal-badges">
+                        <span class="chip-pill chip-blue">${proposal.totalTournamentMatches} PARTIDOS TOTALES</span>
+                        <span class="chip-pill chip-green">${proposal.minMatchesPerTeam === proposal.maxMatchesPerTeam ? `${proposal.minMatchesPerTeam} PJ/EQUIPO` : `${proposal.minMatchesPerTeam} A ${proposal.maxMatchesPerTeam} PJ/EQUIPO`}</span>
+                    </div>
+                </div>
+                ${proposal.adaptations.length ? `
+                    <ul class="adaptive-proposal-notes">
+                        ${proposal.adaptations.map(note => `<li>${escapeHtml(note)}</li>`).join('')}
+                    </ul>` : ''}
+                <div class="adaptive-phases-grid">
+                    ${proposal.phasesSummary.map(ph => `
+                        <div class="adaptive-phase-item">
+                            <strong>${escapeHtml(ph.title)}</strong>
+                            <p>${escapeHtml(ph.detail)}</p>
+                            <small>${ph.matches} encuentro${ph.matches === 1 ? '' : 's'}</small>
+                        </div>`).join('')}
+                </div>
+            </div>` : `
+            <div class="planning-notice">
+                Tenés ${proposal.teamCount} equipo${proposal.teamCount === 1 ? '' : 's'} cargado${proposal.teamCount === 1 ? '' : 's'}. Apenas sumes los equipos de la categoría, el sistema calculará automáticamente las zonas equilibradas y las fases.
+            </div>`;
+
         const statusMarkup = !validation.valid
             ? `<div class="planning-warning" role="alert"><strong>Revisá esta configuración:</strong> ${escapeHtml(validation.errors.join(' '))}</div>`
             : (validation.warnings.length
                 ? `<div class="planning-notice">${escapeHtml(validation.warnings.join(' '))}</div>`
-                : `<p class="helper-text">${icon('checkCircle', { size: 15 })} Modalidad lista y validada: <strong>${escapeHtml(formatLabelFor(draft))}</strong>.</p>`);
+                : `<p class="helper-text">${icon('checkCircle', { size: 15 })} Modalidad lista y validada: <strong>${escapeHtml(formatLabelFor(effectiveDraft))}</strong>.</p>`);
 
         container.innerHTML = `
             <section class="form-card panel-control format-configurator" aria-label="Formato de competición de la categoría">
@@ -428,9 +481,11 @@ export const mountCategoryFormatConfigurator = ({ container, tournamentId, categ
                         </div>
                     </details>
 
+                    ${proposalMarkup}
                     ${statusMarkup}
                     <div class="form-actions">
-                        <button class="btn-primary" type="submit" ${validation.valid ? '' : 'disabled'}>Guardar modalidad de la categoría</button>
+                        <button class="btn-secondary" type="submit" ${validation.valid ? '' : 'disabled'}>Guardar solo modalidad</button>
+                        ${proposal.canApplyDirectly ? `<button class="btn-primary" type="button" id="btn-apply-full-proposal" ${validation.valid ? '' : 'disabled'}>Confirmar propuesta y armar zonas (${proposal.proposedZones.length ? `${proposal.proposedZones.length} zonas` : 'Zona única'})</button>` : ''}
                     </div>
                 </form>
             </section>`;
@@ -504,8 +559,36 @@ export const mountCategoryFormatConfigurator = ({ container, tournamentId, categ
         form.addEventListener('submit', event => {
             event.preventDefault();
             try {
-                CompetitionEngine.setCategoryFormat(tournamentId, categoryId, draft);
+                CompetitionEngine.setCategoryFormat(tournamentId, categoryId, effectiveDraft);
                 showToast('Modalidad y reglas guardadas para esta categoría.', { type: 'success' });
+                onSaved?.();
+            } catch (error) {
+                showToast(error.message, { type: 'error' });
+            }
+        });
+
+        form.querySelector('#btn-apply-full-proposal')?.addEventListener('click', async () => {
+            const existingMatches = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
+            if (existingMatches.length > 0) {
+                const ok = await confirmDialog({
+                    title: 'Confirmar nueva distribución propuesta',
+                    message: 'Ya existen emparejamientos pendientes en esta categoría. Al aplicar la nueva propuesta se actualizarán las zonas y se limpiarán los borradores pendientes (no hay partidos finalizados). ¿Confirmás?',
+                    confirmLabel: 'Confirmar y distribuir'
+                });
+                if (!ok) return;
+            }
+            try {
+                const applied = CompetitionEngine.applyCompetitionProposal(tournamentId, categoryId, {
+                    formatConfig: draft,
+                    distributeTeams: true,
+                    shuffle: true
+                });
+                showToast(
+                    applied.zones.length
+                        ? `Propuesta aplicada: ${applied.zones.length} zonas equilibradas con ${applied.assignedTeams} equipos.`
+                        : 'Propuesta aplicada: modalidad de Zona Única lista para programar.',
+                    { type: 'success' }
+                );
                 onSaved?.();
             } catch (error) {
                 showToast(error.message, { type: 'error' });

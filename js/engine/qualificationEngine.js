@@ -56,7 +56,10 @@ export const QualificationEngine = {
     isSourceStageCompleted(torneoId, categoriaId, phases = ['ZONAS']) {
         const phaseSet = new Set(phases);
         const matches = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId)
-            .filter(match => phaseSet.has(match.phase) && (match.confirmado || match.estado !== 'borrador'));
+            .filter(match => (
+                phaseSet.has(match.phase)
+                || (phaseSet.has('ZONAS') && Boolean(match.interzonal))
+            ) && (match.confirmado || match.estado !== 'borrador'));
         if (!matches.length) {
             return { ok: false, total: 0, finished: 0, pending: 0, mensaje: 'Aún no hay partidos confirmados en la fase clasificatoria.' };
         }
@@ -151,13 +154,17 @@ export const QualificationEngine = {
             }
             selected = [...directQualifiers, ...sortedExtras];
         } else {
-            const total = Number(qualifiersTotal || generalTable.length);
-            if (!Number.isInteger(total) || total < 2) {
+            const requested = Number(qualifiersTotal || generalTable.length);
+            if (!Number.isInteger(requested) || requested < 2) {
                 throw new Error('Deben clasificar al menos 2 equipos.');
             }
-            if (generalTable.length < total) {
-                throw new Error(`No se pueden clasificar ${total} equipos: la categoría tiene ${generalTable.length}.`);
+            if (generalTable.length < 2) {
+                throw new Error('Se requieren al menos 2 equipos en la tabla para clasificar.');
             }
+            if (generalTable.length < requested && options.strictCount === true) {
+                throw new Error(`No se pueden clasificar ${requested} equipos: la categoría tiene ${generalTable.length}.`);
+            }
+            const total = Math.min(requested, generalTable.length);
             selected = generalTable.slice(0, total).map((row, index) => ({
                 ...row,
                 zoneRank: null,

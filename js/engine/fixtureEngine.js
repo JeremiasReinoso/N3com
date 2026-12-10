@@ -7,6 +7,7 @@ import { FormatRegistry } from './formatRegistry.js';
 import { RoundRobinEngine } from './roundRobinEngine.js';
 import { GroupStageEngine } from './groupStageEngine.js';
 import { KnockoutEngine } from './knockoutEngine.js';
+import { ReclassificationEngine } from './reclassificationEngine.js';
 import { ValidationEngine } from './validationEngine.js';
 import { isOfficialMatch } from './resultsEngine.js';
 
@@ -95,13 +96,34 @@ export const FixtureEngine = {
                 ?? config.guaranteedMatches
                 ?? tournament.partidos_asegurados;
             const vueltas = options.vueltas ?? customFirst?.vueltas ?? config.vueltas ?? 1;
-            return GroupStageEngine.generateZoneFixtures(torneoId, categoriaId, {
+            const groupResult = GroupStageEngine.generateZoneFixtures(torneoId, categoriaId, {
                 mode: groupMode,
                 guaranteedMatches,
                 vueltas,
                 confirmImmediately: Boolean(options.confirmImmediately),
                 allowReplays: options.allowReplays !== false
             });
+            const shouldEqualizeInterzonals = options.includeInterzonals !== undefined
+                ? Boolean(options.includeInterzonals)
+                : (groupMode === 'round_robin' && (effectiveType === 'ZONAS_SUBZONAS' || Boolean(config.autoInterzonals)));
+            if (shouldEqualizeInterzonals && zones.length >= 2) {
+                const inter = ReclassificationEngine.generateProposedInterzonals(torneoId, categoriaId, {
+                    confirmImmediately: Boolean(options.confirmImmediately)
+                });
+                if (inter.created.length) {
+                    return {
+                        ...groupResult,
+                        created: [...groupResult.created, ...inter.created],
+                        createdCount: groupResult.createdCount + inter.created.length,
+                        interzonalsCreated: inter.created.length,
+                        warnings: [
+                            ...(groupResult.warnings || []),
+                            `Se generaron ${inter.created.length} partido(s) interzonal(es) para equilibrar encuentros entre zonas.`
+                        ]
+                    };
+                }
+            }
+            return groupResult;
         }
 
         if (effectiveType === 'TODOS_CONTRA_TODOS' || effectiveType === 'LIGA_RONDAS' || effectiveType === 'LIGA') {

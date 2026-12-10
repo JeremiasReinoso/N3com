@@ -11,3 +11,8 @@ export { ResultsEngine, evaluateMatchSets, applyMatchSets, normalizeSets, isMatc
 export { QualificationEngine } from './qualificationEngine.js';
 export { ValidationEngine } from './validationEngine.js';
 export { ReclassificationEngine, buildSubZonesPlan } from './reclassificationEngine.js';
+export { ZoneDistributionEngine, computeBalancedZoneSizes, recommendZoneCount, planInterzonalPairings, buildCompetitionProposal } from './zoneDistributionEngine.js';
+export { RestEngine } from './restEngine.js';
+export { CourtDistributionEngine, calculateTargetCourtQuotas, summarizeCourtDistribution } from './courtDistributionEngine.js';
+export { IntelligentFixtureEngine } from './intelligentFixtureEngine.js';
+export { ConflictAssistantEngine, buildConflictDiagnosis } from './conflictAssistantEngine.js';

@@ -6,6 +6,7 @@
 import { DataManager } from '../data/dataManager.js';
 import { RoundRobinEngine } from './roundRobinEngine.js';
 import { StandingsEngine } from './standingsEngine.js';
+import { ZoneDistributionEngine } from './zoneDistributionEngine.js';
 import { isMatchFinished, isOfficialMatch } from './resultsEngine.js';
 
 const pairKey = (a, b) => [String(a), String(b)].sort().join(':');
@@ -76,18 +77,23 @@ export const buildSubZonesPlan = (zoneTables, options = {}) => {
         }
 
         const picked = new Set([...z1Teams, ...z2Teams].map(t => t.id));
-        const estimuloTeams = [];
+        const estimuloTiers = [];
         const maxDepth = Math.max(...zoneTables.map(z => z.standings.length));
         for (let r = 2; r < maxDepth; r += 1) {
+            const tier = [];
             for (let z = 0; z < zCount; z += 1) {
                 const candidate = pickAt(zoneTables, z, r);
                 if (candidate && !picked.has(candidate.id)) {
                     picked.add(candidate.id);
-                    estimuloTeams.push(candidate);
+                    tier.push(candidate);
                 }
             }
+            if (tier.length) estimuloTiers.push(tier);
         }
-        if (estimuloTeams.length >= 2) {
+        const estimuloTeams = estimuloTiers.flat();
+        const maxStimulusZoneSize = Math.max(4, Number(options.maxStimulusZoneSize || 7));
+
+        if (estimuloTeams.length >= 2 && estimuloTeams.length <= maxStimulusZoneSize) {
             const startRank = z1Teams.length + z2Teams.length + 1;
             groups.push({
                 subZoneId: 'SUB_Z3',
@@ -97,6 +103,35 @@ export const buildSubZonesPlan = (zoneTables, options = {}) => {
                 rankStart: startRank,
                 rankEnd: startRank + estimuloTeams.length - 1,
                 teams: estimuloTeams
+            });
+        } else if (estimuloTeams.length > maxStimulusZoneSize) {
+            // Para torneos grandes (ej. 16 o 20 equipos en 4 zonas), subdivide Estímulo por franja de puesto
+            // evitando zonas gigantes y fusionando cualquier resto de 1 equipo en la última sub-zona.
+            let nextRank = z1Teams.length + z2Teams.length + 1;
+            let zoneNumber = 3;
+            estimuloTiers.forEach(tier => {
+                if (tier.length >= 2) {
+                    const endRank = nextRank + tier.length - 1;
+                    groups.push({
+                        subZoneId: `SUB_Z${zoneNumber}`,
+                        code: `Z${zoneNumber}`,
+                        name: `Zona ${zoneNumber} · Estímulo (${nextRank}.º al ${endRank}.º)`,
+                        tier: 'estimulo',
+                        rankStart: nextRank,
+                        rankEnd: endRank,
+                        teams: tier
+                    });
+                    nextRank = endRank + 1;
+                    zoneNumber += 1;
+                } else if (tier.length === 1) {
+                    const lastStimulus = [...groups].reverse().find(g => g.tier === 'estimulo');
+                    if (lastStimulus) {
+                        lastStimulus.teams.push(tier[0]);
+                        lastStimulus.rankEnd += 1;
+                        lastStimulus.name = `Zona ${lastStimulus.code.replace('Z', '')} · Estímulo (${lastStimulus.rankStart}.º al ${lastStimulus.rankEnd}.º)`;
+                        nextRank = lastStimulus.rankEnd + 1;
+                    }
+                }
             });
         }
         return groups;
@@ -131,6 +166,7 @@ export const buildSubZonesPlan = (zoneTables, options = {}) => {
         }
 
         let nextRank = z1Teams.length + z2Teams.length + 1;
+        let zoneNumber = 3;
         const maxDepth = Math.max(...zoneTables.map(z => z.standings.length));
         for (let r = 2; r < maxDepth; r += 1) {
             const tierTeams = [];
@@ -139,7 +175,6 @@ export const buildSubZonesPlan = (zoneTables, options = {}) => {
                 if (candidate) tierTeams.push(candidate);
             }
             if (tierTeams.length >= 2) {
-                const zoneNumber = r + 1;
                 const endRank = nextRank + tierTeams.length - 1;
                 groups.push({
                     subZoneId: `SUB_Z${zoneNumber}`,
@@ -151,6 +186,17 @@ export const buildSubZonesPlan = (zoneTables, options = {}) => {
                     teams: tierTeams
                 });
                 nextRank = endRank + 1;
+                zoneNumber += 1;
+            } else if (tierTeams.length === 1) {
+                // Si una zona tenía 1 equipo más (ej. 16 equipos -> 6, 5, 5), el único 6.º puesto
+                // se integra a la última sub-zona estímulo para que jamás quede fuera de la 2.ª fase.
+                const lastStimulus = [...groups].reverse().find(g => g.tier === 'estimulo');
+                if (lastStimulus) {
+                    lastStimulus.teams.push(tierTeams[0]);
+                    lastStimulus.rankEnd += 1;
+                    lastStimulus.name = `Zona ${lastStimulus.code.replace('Z', '')} · Puestos ${lastStimulus.rankStart}.º al ${lastStimulus.rankEnd}.º`;
+                    nextRank = lastStimulus.rankEnd + 1;
+                }
             }
         }
         return groups;
@@ -564,5 +610,32 @@ export const ReclassificationEngine = {
             confirmado: options.confirmImmediately !== false
         }]);
         return created[0];
+    },
+
+    // Genera automáticamente todos los cruces interzonales necesarios para igualar la cantidad
+    // de partidos entre zonas de distinto tamaño (ej. Zona C de 3 vs Zona D de 3 en +50 con 14 equipos).
+    generateProposedInterzonals(torneoId, categoriaId, options = {}) {
+        const zones = DataManager.getZonesByTournamentAndCategory(torneoId, categoriaId);
+        const teams = DataManager.getTeamsByTournamentAndCategory(torneoId, categoriaId);
+        const matches = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId);
+        const zonesWithTeams = zones.map(zone => ({
+            zone,
+            teams: teams.filter(team => team.zonaId === zone.id)
+        }));
+        const plan = ZoneDistributionEngine.planInterzonalPairings(zonesWithTeams, matches);
+        if (!plan.pairings.length) {
+            return { created: [], pairings: [], plan };
+        }
+        const created = plan.pairings.map(pair => this.createInterzonalMatch(
+            torneoId,
+            categoriaId,
+            pair.local.id,
+            pair.visitante.id,
+            {
+                fecha: options.fecha || null,
+                confirmImmediately: Boolean(options.confirmImmediately)
+            }
+        ));
+        return { created, pairings: plan.pairings, plan };
     }
 };

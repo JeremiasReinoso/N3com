@@ -476,7 +476,7 @@ export const fixtureRows = ({ matches, categories, teams, zones, phaseLabels, fi
             && (!filters.categoryId || match.categoriaId === filters.categoryId)
             && (!filters.modality || parsedCat.modality === filters.modality)
             && (!filters.phase || (match.phase || 'ZONAS') === filters.phase)
-            && (!filters.zoneId || match.zonaId === filters.zoneId)
+            && (!filters.zoneId || match.zonaId === filters.zoneId || match.subZoneId === filters.zoneId)
             && (!filters.status || match.estado === filters.status)
             && (!filters.courtId || match.courtId === filters.courtId || match.cancha === filters.courtName);
     }).sort(fixtureCompare);
@@ -505,6 +505,7 @@ export const fixtureRows = ({ matches, categories, teams, zones, phaseLabels, fi
             phaseLabel: match.interzonal
                 ? (match.nombreEtapa || 'Interzonal')
                 : (phaseLabels?.[matchPhase] || DEFAULT_PHASE_LABELS[matchPhase] || matchPhase || 'Fase de zonas'),
+            zoneId: match.zonaId || match.subZoneId || '',
             zoneName: resolvedZoneName,
             teamA: team(match.equipoLocalId),
             teamB: team(match.equipoVisitanteId),
@@ -749,6 +750,17 @@ export const buildFixtureXlsx = ({ tournament, rows, courts, options = {} }) => 
         ...sheets.map((sheet, index) => ({ name: `xl/worksheets/sheet${index + 1}.xml`, content: sheet }))
     ]);
 };
+
+export const pdfPrimitives = Object.freeze({
+    toWinAnsi,
+    asciiSlug,
+    pdfEscape,
+    fmtNum,
+    formatJornadaDate,
+    measureTextWidth,
+    wrapText,
+    drawText
+});
 
 export const downloadFixtureSpreadsheet = (tournament, rows, courts, options = {}) => {
     const xlsx = buildFixtureXlsx({ tournament, rows, courts, options });

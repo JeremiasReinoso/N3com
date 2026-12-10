@@ -1,5 +1,9 @@
 import { DataManager } from '../data/dataManager.js';
 import { isAllowedSpecialCross } from './specialCrosses.js';
+import { RestEngine } from '../engine/restEngine.js';
+import { CourtDistributionEngine } from '../engine/courtDistributionEngine.js';
+import { IntelligentFixtureEngine } from '../engine/intelligentFixtureEngine.js';
+import { ConflictAssistantEngine } from '../engine/conflictAssistantEngine.js';
 
 const logisticsMinutesFromTime = time => {
     const [hour, minute] = String(time).split(':').map(Number);
@@ -26,7 +30,8 @@ const phaseOrder = { ZONAS: 1, LIGA: 1, ZONA_FINAL: 2, TOP_32: 2, TOP_16: 3, TOP
 const logisticsIssue = (match, type, message) => ({ matchId: match.id, type, message });
 
 const logisticsAllowedDates = (tournamentId, match) => {
-    const calendar = DataManager.getCalendarDates(tournamentId);
+    const calendar = DataManager.getCalendarDates(tournamentId)
+        .filter(date => DataManager.isCategoryEnabledOnDate(tournamentId, match.categoriaId, date));
     const planning = DataManager.getCategoryPlanning(tournamentId, match.categoriaId);
     const phase = logisticsPhaseFor(match);
     if (!planning) {
@@ -51,7 +56,7 @@ const logisticsCandidateCapacity = (tournamentId, match, days, courts) => {
 // Devuelve qué regla impide ocupar ese bloque. Se usa tanto para aceptar una
 // asignación como para explicarle al organizador por qué no se pudo programar.
 const logisticsSlotIssues = (candidate, scheduled, settings, restByCategory = null) => {
-    const issues = { court: false, team: false, rest: false };
+    const issues = { court: false, team: false, rest: false, consecutive: false };
     const start = logisticsMinutesFromTime(candidate.hora);
     const end = start + settings.blockDuration;
     const candidateRest = restByCategory ? (restByCategory.get(candidate.categoriaId) || 0) : DataManager.getCategoryRestBlocks(candidate.categoriaId);
@@ -67,6 +72,11 @@ const logisticsSlotIssues = (candidate, scheduled, settings, restByCategory = nu
         const otherRest = restByCategory ? (restByCategory.get(other.categoriaId) || 0) : DataManager.getCategoryRestBlocks(other.categoriaId);
         const rest = Math.max(candidateRest, otherRest);
         if (rest > 0 && Math.abs(start - otherStart) < slotInterval * (rest + 1)) issues.rest = true;
+        // Regla universal del fixture: un equipo no disputa dos bloques
+        // consecutivos, incluso cuando su categoría no configure descanso.
+        // Debe mediar al menos un bloque (y por tanto un partido intermedio en
+        // el fixture general) entre dos apariciones del mismo equipo.
+        if (Math.abs(start - otherStart) === slotInterval) issues.consecutive = true;
     }
     return issues;
 };
@@ -106,14 +116,16 @@ export const LogisticsService = {
     // del fixture. Es deliberadamente global: las categorías comparten las
     // mismas canchas y ninguna pantalla debe inventar una asignación propia.
     ensureAllMatchesHaveCourts(tournamentId, { includeDrafts = false } = {}) {
-        const courts = DataManager.getTournamentCourts(tournamentId);
+        const allCourts = DataManager.getTournamentCourts(tournamentId);
+        const activeCourts = DataManager.getActiveTournamentCourts(tournamentId);
+        const courts = activeCourts.length ? activeCourts : allCourts;
         const matches = this.getTournamentMatches(tournamentId)
             .filter(match => includeDrafts || logisticsIsOfficial(match));
         if (!matches.length) return { matches, updated: 0 };
-        if (!courts.length) throw new Error(`No se pudieron asignar las canchas a todos los partidos. Se detectaron ${matches.length} partidos sin cancha. Revisá la configuración logística del torneo.`);
+        if (!allCourts.length) throw new Error(`No se pudieron asignar las canchas a todos los partidos. Se detectaron ${matches.length} partidos sin cancha. Revisá la configuración logística del torneo.`);
 
-        const courtIds = new Set(courts.map(court => court.id));
-        const courtNames = new Map(courts.map(court => [court.name, court.id]));
+        const allCourtIds = new Set(allCourts.map(court => court.id));
+        const allCourtNames = new Map(allCourts.map(court => [court.name, court.id]));
         const bySlot = new Map();
         const loadsByDate = new Map();
         const updates = [];
@@ -121,16 +133,16 @@ export const LogisticsService = {
         const dateKey = match => match.fecha || '__sin_fecha__';
         const slotKey = match => `${dateKey(match)}|${match.hora || '__sin_hora__'}`;
         const loadsFor = date => {
-            if (!loadsByDate.has(date)) loadsByDate.set(date, new Map(courts.map(court => [court.id, 0])));
+            if (!loadsByDate.has(date)) loadsByDate.set(date, new Map(allCourts.map(court => [court.id, 0])));
             return loadsByDate.get(date);
         };
         const usedFor = key => {
             if (!bySlot.has(key)) bySlot.set(key, new Set());
             return bySlot.get(key);
         };
-        const configuredCourt = match => courtIds.has(match.courtId)
-            ? courts.find(court => court.id === match.courtId)
-            : courts.find(court => court.id === courtNames.get(match.cancha));
+        const configuredCourt = match => allCourtIds.has(match.courtId)
+            ? allCourts.find(court => court.id === match.courtId)
+            : allCourts.find(court => court.id === allCourtNames.get(match.cancha));
 
         ordered.forEach(match => {
             const existingCourt = configuredCourt(match);
@@ -206,7 +218,7 @@ export const LogisticsService = {
     // organizador necesita saber si fue cancha, equipo, descanso o jornada.
     explainFailure(tournamentId, match, dates, days, courts, scheduled, settings) {
         if (!dates.length) return ['jornada no habilitada o etapa no planificada'];
-        const counts = { court: 0, team: 0, rest: 0 };
+        const counts = { court: 0, team: 0, rest: 0, consecutive: 0 };
         let candidates = 0;
         for (const date of dates) {
             const day = days.find(item => item.fecha === date);
@@ -218,6 +230,7 @@ export const LogisticsService = {
                     if (issues.court) counts.court += 1;
                     if (issues.team) counts.team += 1;
                     if (issues.rest) counts.rest += 1;
+                    if (issues.consecutive) counts.consecutive += 1;
                 }
             }
         }
@@ -225,7 +238,8 @@ export const LogisticsService = {
         const labels = {
             court: 'todas las canchas ocupadas en ese bloque',
             team: 'los equipos ya tienen un partido en ese horario',
-            rest: 'descanso insuficiente entre partidos del mismo equipo'
+            rest: 'descanso insuficiente entre partidos del mismo equipo',
+            consecutive: 'el equipo ya disputa un partido en el bloque anterior o posterior'
         };
         const totalBlock = Object.keys(counts).filter(key => counts[key] === candidates);
         const reasons = totalBlock.length ? totalBlock : Object.keys(counts).filter(key => counts[key] > 0);
@@ -233,88 +247,61 @@ export const LogisticsService = {
     },
 
     programTournament(tournamentId) {
-        const courts = DataManager.getTournamentCourts(tournamentId);
+        const allCourts = DataManager.getTournamentCourts(tournamentId);
+        const courts = DataManager.getActiveTournamentCourts(tournamentId);
         const days = DataManager.getDaySchedules(tournamentId);
         if (!days.length) throw new Error('Configurá al menos una jornada en Calendario antes de programar.');
-        if (!courts.length) throw new Error('Configurá al menos una cancha para el torneo.');
+        if (!allCourts.length || !courts.length) throw new Error('Configurá al menos una cancha disponible para el torneo.');
         const settings = DataManager.getTournamentSchedulingSettings(tournamentId);
-        const restByCategory = new Map(DataManager.getCategoriesByTournament(tournamentId).map(cat => [cat.id, Math.max(0, Number(cat.minimumRestBlocks || 0))]));
+        const categories = DataManager.getCategoriesByTournament(tournamentId);
+        const catMap = new Map(categories.map(cat => [cat.id, cat]));
+        const restByCategory = new Map(categories.map(cat => [cat.id, Math.max(0, Number(cat.minimumRestBlocks || 0))]));
         const blocksByDate = new Map(days.map(day => [day.fecha, this.generateTimeBlocks(tournamentId, day)]));
         const all = this.getTournamentMatches(tournamentId).filter(logisticsIsOfficial);
-        const occupied = all.filter(match => match.fecha && match.hora && match.cancha);
-        const placed = [...occupied];
-        const courtLoads = new Map(courts.map(court => [court.id, occupied.filter(match => logisticsCourtKey(match) === court.id || match.cancha === court.name).length]));
-        const pending = all.filter(match => match.estado !== 'finalizado' && (!match.fecha || !match.hora || !match.cancha))
-            // Todos los partidos ya están reunidos en `all`. La capacidad se
-            // calcula sobre fechas y canchas globales para no consumir los
-            // recursos en el orden accidental de las categorías.
-            .sort((left, right) => (phaseOrder[logisticsPhaseFor(left)] || 99) - (phaseOrder[logisticsPhaseFor(right)] || 99)
-                || logisticsCandidateCapacity(tournamentId, left, days, courts) - logisticsCandidateCapacity(tournamentId, right, days, courts)
-                || Number(left.ronda || left.orden || 0) - Number(right.ronda || right.orden || 0)
-                || String(left.id).localeCompare(String(right.id)));
-        const updates = [];
-        const failures = [];
-        const slotInterval = settings.slotInterval || settings.blockDuration;
+        const activeCourtIds = new Set(courts.map(c => c.id));
+        const activeCourtNames = new Set(courts.map(c => c.name));
+        const isOnActiveCourt = match => activeCourtIds.has(match.courtId) || activeCourtNames.has(match.cancha);
+        const occupied = all.filter(match => match.fecha && match.hora && match.cancha && (match.estado === 'finalizado' || isOnActiveCourt(match)));
+        const pending = all.filter(match => match.estado !== 'finalizado' && (!match.fecha || !match.hora || !match.cancha || !isOnActiveCourt(match)));
 
-        for (const match of pending) {
-            const dates = logisticsAllowedDates(tournamentId, match);
-            const preferred = match.fecha && dates.includes(match.fecha) ? [match.fecha, ...dates.filter(date => date !== match.fecha)] : dates;
-            let assignment = null;
-            const candidates = [];
-            const sortedCourts = [...courts].sort((left, right) => courtLoads.get(left.id) - courtLoads.get(right.id) || left.name.localeCompare(right.name, 'es', { numeric: true }));
-            for (const date of preferred) {
-                const timeBlocks = blocksByDate.get(date);
-                if (!timeBlocks?.length) continue;
-                for (const hora of timeBlocks) {
-                    const startMinutes = logisticsMinutesFromTime(hora);
-                    for (const court of sortedCourts) {
-                        const candidate = { ...match, fecha: date, hora, courtId: court.id, cancha: court.name };
-                        if (!logisticsSlotIsValid(candidate, placed, settings, restByCategory)) continue;
-                        const adjacent = placed.some(other => other.fecha === date
-                            && logisticsTeamsOverlap(candidate, other)
-                            && Math.abs(logisticsMinutesFromTime(other.hora) - startMinutes) === slotInterval);
-                        candidates.push({ assignment: { fecha: date, hora, courtId: court.id, cancha: court.name }, adjacent, load: courtLoads.get(court.id) });
-                    }
-                }
-            }
-            candidates.sort((left, right) => Number(left.adjacent) - Number(right.adjacent)
-                || left.load - right.load
-                || left.assignment.fecha.localeCompare(right.assignment.fecha)
-                || left.assignment.hora.localeCompare(right.assignment.hora)
-                || left.assignment.cancha.localeCompare(right.assignment.cancha, 'es', { numeric: true }));
-            assignment = candidates[0]?.assignment || null;
-            if (assignment) {
-                const assignedMatch = { ...match, ...assignment, estado: match.estado === 'borrador' ? 'pendiente' : match.estado, confirmado: true };
-                updates.push(assignedMatch);
-                placed.push(assignedMatch);
-                courtLoads.set(assignment.courtId, courtLoads.get(assignment.courtId) + 1);
-            }
-            else failures.push({
-                matchId: match.id,
-                label: this.getMatchLabel(tournamentId, match),
-                reasons: this.explainFailure(tournamentId, match, dates, days, courts, placed, settings)
-            });
-        }
-        if (updates.length) DataManager.updateMatches(updates);
-        return { scheduled: updates.length, failures };
+        const solved = IntelligentFixtureEngine.solveSchedule({
+            pendingMatches: pending,
+            fixedMatches: occupied,
+            courts,
+            blocksByDate,
+            allowedDatesForMatch: match => logisticsAllowedDates(tournamentId, match),
+            getCategoryMeta: catId => catMap.get(catId),
+            settings,
+            restByCategory
+        });
+
+        const failures = solved.unplaced.map(match => ({
+            matchId: match.id,
+            label: this.getMatchLabel(tournamentId, match),
+            reasons: this.explainFailure(tournamentId, match, logisticsAllowedDates(tournamentId, match), days, courts, solved.placed, settings)
+        }));
+
+        if (solved.updates.length) DataManager.updateMatches(solved.updates);
+        return { scheduled: solved.updates.length, failures };
     },
 
-    // Reasigna únicamente la propiedad cancha. Fecha, hora, equipos, fases,
-    // resultados y partidos finalizados permanecen intactos.
+    // Reasigna únicamente la propiedad cancha (moviendo también partidos pendientes fuera de canchas inactivas).
+    // Fecha, hora, equipos, fases, resultados y partidos finalizados permanecen intactos.
     reorganizeCourts(tournamentId) {
-        const courts = DataManager.getTournamentCourts(tournamentId);
-        if (!courts.length) throw new Error('Configurá al menos una cancha para el torneo.');
+        const allCourts = DataManager.getTournamentCourts(tournamentId);
+        const courts = DataManager.getActiveTournamentCourts(tournamentId);
+        if (!allCourts.length || !courts.length) throw new Error('Configurá al menos una cancha activa para el torneo.');
         const settings = DataManager.getTournamentSchedulingSettings(tournamentId);
         const fixture = this.getGeneralFixture(tournamentId).filter(match => match.fecha && match.hora);
         const movable = fixture.filter(match => match.estado !== 'finalizado');
         const fixed = fixture.filter(match => match.estado === 'finalizado');
-        const resolveCourtId = match => courts.find(item => item.id === match.courtId || item.name === match.cancha)?.id || null;
+        const resolveCourtId = match => allCourts.find(item => item.id === match.courtId || item.name === match.cancha)?.id || null;
         const loads = new Map(courts.map(court => [court.id, 0]));
         const occupiedIntervals = [];
         fixed.forEach(match => {
             const courtId = resolveCourtId(match);
             if (!courtId) return;
-            loads.set(courtId, loads.get(courtId) + 1);
+            if (loads.has(courtId)) loads.set(courtId, loads.get(courtId) + 1);
             const start = logisticsMinutesFromTime(match.hora);
             occupiedIntervals.push({ fecha: match.fecha, start, end: start + settings.blockDuration, courtId });
         });
@@ -382,6 +369,10 @@ export const LogisticsService = {
             if (!match.courtId && !match.cancha) { issues.push(logisticsIssue(match, 'no-court', `${label}: falta asignar una cancha.`)); return; }
             const courtId = courtIds.has(match.courtId) ? match.courtId : courtNames.get(match.cancha);
             if (!courtId) { issues.push(logisticsIssue(match, 'invalid-court', `${label}: la cancha no existe en la configuración logística global.`)); return; }
+            const courtObj = courts.find(c => c.id === courtId);
+            if (courtObj && courtObj.active === false && match.estado !== 'finalizado') {
+                issues.push(logisticsIssue(match, 'invalid-court', `${label}: ${courtObj.name} está marcada como fuera de servicio. Reorganizá las canchas.`));
+            }
             if (!slots.has(`${match.fecha}|${match.hora}`)) issues.push(logisticsIssue(match, 'invalid-time', `${label}: ${match.fecha} ${match.hora} no es un slot válido del calendario.`));
             if (!logisticsAllowedDates(tournamentId, match).includes(match.fecha)) issues.push(logisticsIssue(match, 'planning', `${label}: la fase no está habilitada para esa fecha.`));
             const local = match.equipoLocalId && DataManager.getTeamsByTournamentAndCategory(tournamentId, match.categoriaId).find(team => team.id === match.equipoLocalId);
@@ -405,14 +396,23 @@ export const LogisticsService = {
                 if (rest > 0 && distance < slotInterval * (rest + 1)) {
                     issues.push({ type: 'rest', matchId: match.id, otherId: other.id, message: `Descanso insuficiente: ${this.getMatchLabel(tournamentId, match)} necesita ${rest} bloque${rest === 1 ? '' : 's'} libre${rest === 1 ? '' : 's'}.` });
                 }
+                // Ningún equipo disputa dos bloques consecutivos en el fixture general,
+                // independientemente del descanso configurado por categoría.
+                if (distance === slotInterval) {
+                    issues.push({ type: 'consecutive', matchId: match.id, otherId: other.id, message: `Bloques consecutivos del mismo equipo: ${this.getMatchLabel(tournamentId, match)} y ${this.getMatchLabel(tournamentId, other)}.` });
+                }
             }
         }));
+        const activeCourts = DataManager.getActiveTournamentCourts(tournamentId);
         const loads = new Map(courts.map(court => [court.id, 0]));
         scheduled.forEach(match => loads.set(match.courtId, (loads.get(match.courtId) || 0) + 1));
-        const values = [...loads.values()];
-        const distribution = { byCourt: Object.fromEntries(courts.map(court => [court.id, loads.get(court.id)])), difference: values.length ? Math.max(...values) - Math.min(...values) : 0 };
-        const totalCapacity = days.reduce((sum, day) => sum + this.generateTimeBlocks(tournamentId, day).length, 0) * courts.length;
-        const fixedLoads = courts.map(court => scheduled.filter(match => match.estado === 'finalizado' && match.courtId === court.id).length);
+        const activeValues = activeCourts.map(c => loads.get(c.id) || 0);
+        const distribution = {
+            byCourt: Object.fromEntries(courts.map(court => [court.id, loads.get(court.id)])),
+            difference: activeValues.length ? Math.max(...activeValues) - Math.min(...activeValues) : 0
+        };
+        const totalCapacity = days.reduce((sum, day) => sum + this.generateTimeBlocks(tournamentId, day).length, 0) * activeCourts.length;
+        const fixedLoads = activeCourts.map(court => scheduled.filter(match => match.estado === 'finalizado' && match.courtId === court.id).length);
         const movableCount = scheduled.filter(match => match.estado !== 'finalizado').length;
         const simulated = [...fixedLoads];
         for (let step = 0; step < movableCount && simulated.length; step += 1) {
@@ -445,5 +445,26 @@ export const LogisticsService = {
 
     getConflicts(tournamentId) {
         return this.validateSchedule(tournamentId).issues;
+    },
+
+    getCourtDistributionSummary(tournamentId) {
+        const courts = DataManager.getTournamentCourts(tournamentId);
+        const matches = this.getTournamentMatches(tournamentId).filter(logisticsIsOfficial);
+        return CourtDistributionEngine.summarizeCourtDistribution(matches, courts);
+    },
+
+    getAssistantDiagnosis(tournamentId, failures = []) {
+        const validation = this.validateSchedule(tournamentId);
+        const days = DataManager.getDaySchedules(tournamentId);
+        const activeCourts = DataManager.getActiveTournamentCourts(tournamentId);
+        const matches = this.getTournamentMatches(tournamentId).filter(logisticsIsOfficial);
+        return ConflictAssistantEngine.buildConflictDiagnosis({
+            failures,
+            issues: validation.issues,
+            totalMatches: matches.length,
+            activeCourts,
+            days,
+            blocksPerDay: days.map(d => this.generateTimeBlocks(tournamentId, d).length)
+        });
     }
 };

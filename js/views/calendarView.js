@@ -2,7 +2,7 @@ import { AppState } from '../core/state.js';
 import { escapeHtml } from '../core/escapeHtml.js';
 import { DataManager } from '../data/dataManager.js';
 import { goToTournament } from '../core/tournamentRoute.js';
-import { showToast } from '../ui/feedback.js';
+import { confirmDialog, showToast } from '../ui/feedback.js';
 
 let disposePeriodPicker = () => {};
 
@@ -239,7 +239,7 @@ export function initCalendarView() {
         if (event.key === 'Escape') { setPickerOpen(false); periodPicker.focus(); }
     });
 
-    view.querySelector('#form-calendario').addEventListener('submit', event => {
+    view.querySelector('#form-calendario').addEventListener('submit', async event => {
         event.preventDefault();
         const schedules = daySchedules.map(({ fecha }) => ({
             fecha,
@@ -258,7 +258,11 @@ export function initCalendarView() {
             catch (error) {
                 if (error.code !== 'CALENDAR_DATE_IN_USE') throw error;
                 const details = error.usage.map(item => `${displayDate(item.date)}: ${item.categoryNames.join(', ') || 'categoría sin nombre'} (${item.matchCount} partido${item.matchCount === 1 ? '' : 's'})`).join('\n');
-                const confirmed = window.confirm(`${error.message}\n\n${details}\n\nLos partidos y la planificación se conservarán, pero quedarán señalados como fuera del calendario. ¿Querés continuar?`);
+                const confirmed = await confirmDialog({
+                    title: 'Hay jornadas con partidos o planificación',
+                    message: `${error.message}\n\n${details}\n\nLos partidos y la planificación se conservarán sin perder datos, quedando marcados fuera del calendario actual. ¿Querés continuar?`,
+                    confirmLabel: 'Continuar y guardar'
+                });
                 if (!confirmed) return;
                 saveCalendar(true);
             }
@@ -266,7 +270,7 @@ export function initCalendarView() {
             showToast('Calendario y horarios guardados.', { type: 'success' });
             initCalendarView();
         } catch (error) {
-            alert(error.message);
+            showToast(error.message, { type: 'error' });
         }
     });
 }

@@ -9,6 +9,7 @@ import { initDropdownController } from './ui/dropdown.js';
 import { openModal, showToast } from './ui/feedback.js';
 import { LogisticsService, fixtureCompare } from './services/logistics.js';
 import { downloadFixturePdf, downloadFixtureCsv, downloadFixtureSpreadsheet, fixtureRows } from './services/fixturePdf.js';
+import { PrintService } from './services/printService.js';
 import { downloadStandingsPdf, downloadStandingsCsv, downloadResultsPdf, downloadResultsCsv } from './services/reportsExport.js';
 import { CompetitionEngine } from './engine/index.js';
 import { formatLabelFor } from './views/formatConfigurator.js';
@@ -152,10 +153,11 @@ const initExportsView = () => {
         <div class="exports-grid">
             <article class="export-card">
                 <span class="chip-pill chip-blue">FIXTURE Y CANCHAS</span>
-                <h3>Programación general</h3>
-                <p>Exportá PDF por jornada, categoría o cancha, planilla Excel, CSV o imprimí directamente.</p>
+                <h3>Programación y planillas A4</h3>
+                <p>Vista previa e impresión A4 (completo, día, cancha, categoría o zona), PDF, Excel o CSV.</p>
                 <div class="export-card-actions">
-                    <button type="button" id="exp-fixture-pdf" class="btn-primary">PDF</button>
+                    <button type="button" id="exp-fixture-preview-a4" class="btn-primary">Planillas A4 / Imprimir</button>
+                    <button type="button" id="exp-fixture-pdf" class="btn-secondary">PDF por cancha</button>
                     <button type="button" id="exp-fixture-xlsx" class="btn-secondary">Excel</button>
                     <button type="button" id="exp-fixture-csv" class="btn-secondary">CSV</button>
                 </div>
@@ -214,6 +216,9 @@ const initExportsView = () => {
         if (standingsData.finalGroup) {
             sections.push({ title: 'Zona Final', rows: standingsData.finalGroup });
         }
+        if (standingsData.subZones?.length) {
+            standingsData.subZones.forEach(sub => sections.push({ title: `2.ª Fase — ${sub.name}`, rows: sub.standings }));
+        }
         if (standingsData.byZone.length > 1) {
             standingsData.byZone.forEach(({ zone, standings }) => sections.push({ title: `Posiciones — ${zone.nombre}`, rows: standings }));
         }
@@ -233,6 +238,9 @@ const initExportsView = () => {
         return { category: activeCategory, formatLabel: formatLabelFor(config), matches, teams, zones, phaseLabels: PHASE_LABELS };
     };
 
+    view.querySelector('#exp-fixture-preview-a4')?.addEventListener('click', () => {
+        PrintService.openFixturePrintPreviewModal(tournamentId, { mode: 'full', phaseLabels: PHASE_LABELS });
+    });
     view.querySelector('#exp-fixture-pdf')?.addEventListener('click', () => {
         downloadFixturePdf(tournament, buildOfficialFixtureRows(), 'completo', 'TODAS LAS JORNADAS DEL TORNEO', {});
     });

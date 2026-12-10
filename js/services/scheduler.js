@@ -232,7 +232,11 @@ export const SchedulerService = {
     redistribuirFechas(torneoId, categoriaId, preferredDates = null) {
         const planning = DataManager.getCategoryPlanning(torneoId, categoriaId);
         const plannedDates = DataManager.getPlanningDatesForStage(torneoId, categoriaId, 'ZONAS');
-        const dates = preferredDates?.length ? preferredDates : (planning ? plannedDates : DataManager.getCalendarDates(torneoId));
+        const enabledCalendarDates = DataManager.getCalendarDates(torneoId)
+            .filter(date => DataManager.isCategoryEnabledOnDate(torneoId, categoriaId, date));
+        const dates = preferredDates?.length
+            ? preferredDates.filter(date => DataManager.isCategoryEnabledOnDate(torneoId, categoriaId, date))
+            : (planning ? plannedDates : enabledCalendarDates);
         if (planning && !dates.length) throw new Error('Configurá Fase de zonas o Partidos garantizados en la planificación de esta categoría.');
         if (!dates.length) return 0;
         const matches = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId)
