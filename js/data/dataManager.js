@@ -39,10 +39,11 @@ export const resolveSlotInterval = (blockDuration, intervaloPartidos) => {
     if (interval <= 0) return block;
     return interval < block ? block + interval : interval;
 };
-const defaultCourts = count => Array.from({ length: Number(count || 2) }, (_, index) => ({ id: `court_${index + 1}`, name: `Cancha ${index + 1}` }));
+const defaultCourts = count => Array.from({ length: Number(count || 2) }, (_, index) => ({ id: `court_${index + 1}`, name: `Cancha ${index + 1}`, active: true }));
 const normalizeCourt = (court, index) => ({
     id: String(court?.id || `court_${index + 1}`),
-    name: String(court?.name || court?.nombre || `Cancha ${index + 1}`).trim() || `Cancha ${index + 1}`
+    name: String(court?.name || court?.nombre || `Cancha ${index + 1}`).trim() || `Cancha ${index + 1}`,
+    active: court?.active !== false
 });
 const validHours = (start, end) => /^\d{2}:\d{2}$/.test(start) && /^\d{2}:\d{2}$/.test(end) && minutesFromTime(start) < minutesFromTime(end);
 const validPlanningDate = date => {
@@ -80,10 +81,14 @@ const TYPE_BY_PHASE = {
 };
 const phaseFor = match => LEGACY_PHASES[match.phase] ?? (match.phase || PHASE_BY_TYPE[match.tipo] || 'ZONAS');
 const normalizePlanningStage = stage => normalizeTournamentStage(LEGACY_PHASES[stage] ?? stage);
-const acceptedPlanningStagesForPhase = phase => {
+const acceptedPlanningStagesForPhase = (phase, planningDays = null) => {
     const normalized = normalizePlanningStage(phase);
     if (normalized === 'ZONAS' || normalized === 'LIGA') return ['ZONAS', 'GARANTIZADOS'];
-    if (normalized === 'ZONA_FINAL') return ['FINAL', 'SEMIFINAL', 'ZONAS', 'GARANTIZADOS'];
+    if (normalized === 'ZONA_FINAL') {
+        const hasExplicitSecondPhase = Array.isArray(planningDays)
+            && planningDays.some(day => Array.isArray(day?.stages) && day.stages.map(normalizePlanningStage).includes('ZONA_FINAL'));
+        return hasExplicitSecondPhase ? ['ZONA_FINAL'] : ['ZONA_FINAL', 'FINAL', 'SEMIFINAL', 'ZONAS', 'GARANTIZADOS'];
+    }
     if (normalized === 'TOP_32') return ['TOP_16', 'ZONAS'];
     if (normalized === 'THIRD_PLACE') return ['FINAL'];
     return [normalized];
@@ -207,7 +212,8 @@ export const DataManager = {
         }));
         data.categories = data.categories.map(category => ({
             ...category,
-            minimumRestBlocks: Math.max(0, Number(category.minimumRestBlocks || 0))
+            minimumRestBlocks: Math.max(0, Number(category.minimumRestBlocks || 0)),
+            schedulePriority: ['high', 'normal', 'low'].includes(category.schedulePriority) ? category.schedulePriority : 'normal'
         }));
         // Compatibilidad con las zonas locales creadas por la versión
         // anterior, que guardaba sólo la categoría.
@@ -352,6 +358,19 @@ export const DataManager = {
         category.minimumRestBlocks = value;
         this._setStorage(data);
     },
+    getCategoryPriority(id) {
+        const p = this.getCategory(id)?.schedulePriority;
+        return ['high', 'normal', 'low'].includes(p) ? p : 'normal';
+    },
+    setCategoryPriority(torneoId, categoriaId, priority) {
+        const clean = String(priority || 'normal').trim().toLowerCase();
+        if (!['high', 'normal', 'low'].includes(clean)) throw new Error('La prioridad de categoría debe ser alta, normal o baja.');
+        const data = this._getStorage();
+        const category = data.categories.find(item => item.id === categoriaId && item.torneoId === torneoId);
+        if (!category) throw new Error('La categoría no pertenece al torneo seleccionado.');
+        category.schedulePriority = clean;
+        this._setStorage(data);
+    },
     setPlayoffConfig(torneoId, categoriaId, config = {}) {
         const zones = Number(config.zones || 4); const qualifiersPerZone = Number(config.qualifiersPerZone || 2);
         if (!Number.isInteger(zones) || !Number.isInteger(qualifiersPerZone) || zones < 1 || qualifiersPerZone < 1) throw new Error('La configuración de cruces no es válida.');
@@ -416,14 +435,103 @@ export const DataManager = {
             return { date, stages };
         }).sort((left, right) => left.date.localeCompare(right.date));
         category.planning = { days: normalizedDays, updatedAt: new Date().toISOString() };
+        const tournament = data.tournaments.find(item => item.id === torneoId);
+        if (tournament?.dayDisabledCategories) {
+            normalizedDays.forEach(day => {
+                if (day.stages.length && Array.isArray(tournament.dayDisabledCategories[day.date])) {
+                    tournament.dayDisabledCategories[day.date] = tournament.dayDisabledCategories[day.date].filter(id => id !== categoriaId);
+                }
+            });
+        }
         this._setStorage(data);
         return category.planning;
     },
     getPlanningDatesForStage(torneoId, categoriaId, phase) {
         const planning = this.getCategoryPlanning(torneoId, categoriaId);
         if (!planning) return [];
-        const accepted = new Set(acceptedPlanningStagesForPhase(phase));
-        return planning.days.filter(day => day.stages.some(stage => accepted.has(stage))).map(day => day.date);
+        const accepted = new Set(acceptedPlanningStagesForPhase(phase, planning.days));
+        return planning.days
+            .filter(day => this.isCategoryEnabledOnDate(torneoId, categoriaId, day.date) && day.stages.some(stage => accepted.has(stage)))
+            .map(day => day.date);
+    },
+    isCategoryEnabledOnDate(torneoId, categoriaId, date) {
+        if (!date) return true;
+        const data = this._getStorage();
+        const tournament = data.tournaments.find(item => item.id === torneoId);
+        const disabled = tournament?.dayDisabledCategories?.[date];
+        if (Array.isArray(disabled) && disabled.includes(categoriaId)) return false;
+        const category = data.categories.find(item => item.id === categoriaId && item.torneoId === torneoId);
+        if (category?.planning && Array.isArray(category.planning.days)) {
+            const day = category.planning.days.find(item => item.date === date);
+            return Boolean(day && Array.isArray(day.stages) && day.stages.length > 0);
+        }
+        return true;
+    },
+    getDayCategoryMatrix(torneoId) {
+        const dates = this.getCalendarDates(torneoId);
+        const categories = this.getCategoriesByTournament(torneoId);
+        const tournament = this.getTournament(torneoId);
+        const disabledMap = tournament?.dayDisabledCategories || {};
+        return {
+            dates,
+            categories,
+            days: dates.map(date => {
+                const disabledSet = new Set(Array.isArray(disabledMap[date]) ? disabledMap[date] : []);
+                return {
+                    date,
+                    categories: categories.map(cat => {
+                        const planning = this.getCategoryPlanning(torneoId, cat.id);
+                        const dayEntry = planning?.days?.find(d => d.date === date);
+                        const hasPlanning = Boolean(planning);
+                        const stages = dayEntry?.stages || [];
+                        const enabled = !disabledSet.has(cat.id) && (!hasPlanning || stages.length > 0);
+                        return {
+                            categoryId: cat.id,
+                            nombre: cat.nombre,
+                            enabled,
+                            hasPlanning,
+                            stages
+                        };
+                    })
+                };
+            })
+        };
+    },
+    setTournamentDayCategories(torneoId, enabledByDate = {}) {
+        const data = this._getStorage();
+        const tournament = data.tournaments.find(item => item.id === torneoId);
+        if (!tournament) throw new Error('No se encontró el torneo.');
+        const calendarDates = new Set(this.getCalendarDates(torneoId));
+        const categories = data.categories.filter(cat => cat.torneoId === torneoId);
+        const allCatIds = categories.map(cat => cat.id);
+        const nextDisabled = { ...(tournament.dayDisabledCategories || {}) };
+
+        Object.entries(enabledByDate || {}).forEach(([date, activeIds]) => {
+            if (!calendarDates.has(date)) throw new Error(`La fecha ${date} no está habilitada en el calendario del torneo.`);
+            const activeSet = new Set(Array.isArray(activeIds) ? activeIds : []);
+            const disabledForDate = allCatIds.filter(id => !activeSet.has(id));
+            nextDisabled[date] = disabledForDate;
+
+            // Si una categoría ya tenía planificación por etapas y se habilita en un día donde estaba vacía,
+            // o se deshabilita, sincroniza sus etapas sin tocar los partidos existentes.
+            categories.forEach(cat => {
+                if (!cat.planning || !Array.isArray(cat.planning.days)) return;
+                const isActive = activeSet.has(cat.id);
+                const idx = cat.planning.days.findIndex(d => d.date === date);
+                if (!isActive && idx >= 0) {
+                    cat.planning.days[idx] = { date, stages: [] };
+                } else if (isActive && (idx === -1 || !cat.planning.days[idx].stages?.length)) {
+                    const defaultAll = ['ZONAS', 'GARANTIZADOS', 'ZONA_FINAL', 'TOP_16', 'TOP_8', 'SEMIFINAL', 'FINAL'];
+                    if (idx === -1) cat.planning.days.push({ date, stages: defaultAll });
+                    else cat.planning.days[idx] = { date, stages: defaultAll };
+                    cat.planning.days.sort((a, b) => a.date.localeCompare(b.date));
+                }
+            });
+        });
+
+        tournament.dayDisabledCategories = nextDisabled;
+        this._setStorage(data);
+        return this.getDayCategoryMatrix(torneoId);
     },
     createCategory(nombre, torneoId) {
         return this.createCategories([nombre], torneoId)[0];
@@ -707,9 +815,15 @@ export const DataManager = {
         if ((match.equipoLocalId && !local) || (match.equipoVisitanteId && !visitante) || (local && (local.torneoId !== match.torneoId || local.categoriaId !== match.categoriaId)) || (visitante && (visitante.torneoId !== match.torneoId || visitante.categoriaId !== match.categoriaId))) throw new Error('Los equipos deben pertenecer a la categoría del partido.');
         if (phaseFor(match) === 'ZONAS' && (!local || !visitante || local.zonaId !== visitante.zonaId || !local.zonaId || match.zonaId !== local.zonaId)
             && !isAllowedSpecialCross(match, category, local, visitante, data.zones.filter(zone => zone.categoriaId === match.categoriaId))) throw new Error('No se pueden enfrentar equipos de zonas diferentes durante esta fase.');
+        if (match.fecha) {
+            const disabledOnDate = data.tournaments.find(t => t.id === match.torneoId)?.dayDisabledCategories?.[match.fecha];
+            if (Array.isArray(disabledOnDate) && disabledOnDate.includes(match.categoriaId)) {
+                throw new Error('La categoría de este partido no está habilitada para jugar en la jornada elegida.');
+            }
+        }
         if (match.fecha && category.planning?.days) {
             const day = category.planning.days.find(item => item.date === match.fecha);
-            const accepted = acceptedPlanningStagesForPhase(phaseFor(match));
+            const accepted = acceptedPlanningStagesForPhase(phaseFor(match), category.planning.days);
             if (!day?.stages?.some(stage => accepted.includes(stage))) throw new Error('La etapa de este partido no está permitida en la jornada elegida para su categoría.');
         }
     },
@@ -820,7 +934,12 @@ export const DataManager = {
         this._setStorage(data);
     },
     getTournamentCourtCount(torneoId) {
-        return this.getTournamentCourts(torneoId).length;
+        return this.getActiveTournamentCourts(torneoId).length;
+    },
+    getActiveTournamentCourts(torneoId) {
+        const all = this.getTournamentCourts(torneoId);
+        const active = all.filter(court => court.active !== false);
+        return active.length ? active : all;
     },
     getTournamentCourts(torneoId) {
         const tournament = this.getTournament(torneoId);
