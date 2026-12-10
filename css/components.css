@@ -998,7 +998,7 @@ dialog.ui-dialog.ui-dialog-lg {
 }
 
 dialog.ui-dialog.ui-dialog-xl {
-    width: min(calc(100vw - 32px), 920px);
+    width: min(calc(100vw - 32px), 1060px);
 }
 
 dialog.ui-dialog::backdrop {
@@ -1143,5 +1143,368 @@ dialog.ui-dialog[open] {
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
+    }
+}
+
+/* ==========================================================================
+   Propuesta Adaptativa de Competencia, Reparto de Canchas y Asistente
+   ========================================================================== */
+.adaptive-proposal-card {
+    display: grid;
+    gap: 14px;
+    padding: 18px 20px;
+    background: var(--bg-secondary);
+    border: 1px solid rgba(59, 108, 246, 0.45);
+    border-radius: var(--radius-card);
+    margin: 14px 0;
+}
+
+.adaptive-proposal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.adaptive-proposal-head h4 {
+    margin: 4px 0 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.adaptive-proposal-badges {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.adaptive-proposal-notes {
+    margin: 0;
+    padding: 10px 14px 10px 28px;
+    background: var(--bg-chip-blue);
+    border: 1px solid rgba(111, 155, 255, 0.25);
+    border-radius: var(--radius-control);
+    color: var(--text-primary);
+    font-size: 13px;
+    display: grid;
+    gap: 4px;
+}
+
+.adaptive-phases-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+}
+
+.adaptive-phase-item {
+    display: grid;
+    gap: 4px;
+    padding: 12px 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+}
+
+.adaptive-phase-item strong {
+    font-size: 13.5px;
+    color: var(--text-primary);
+}
+
+.adaptive-phase-item p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.adaptive-phase-item small {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-eyebrow);
+}
+
+.court-balance-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 12px 18px;
+    margin-bottom: 18px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+}
+
+.court-balance-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    color: var(--text-eyebrow);
+}
+
+.court-balance-pills {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex: 1;
+}
+
+.court-balance-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 12px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-full);
+    font-size: 12.5px;
+    color: var(--text-primary);
+}
+
+.court-balance-pill.is-inactive {
+    opacity: 0.6;
+    border-style: dashed;
+}
+
+.assistant-suggestions {
+    margin-top: 10px;
+    padding: 10px 14px;
+    background: var(--bg-chip-blue);
+    border: 1px solid rgba(111, 155, 255, 0.28);
+    border-radius: var(--radius-control);
+    font-size: 13px;
+}
+
+.assistant-suggestions strong {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--text-eyebrow);
+}
+
+.assistant-suggestions ul {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 3px;
+}
+
+.rest-rule-card {
+    display: grid;
+    gap: 8px;
+    padding: 12px 14px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+}
+
+.rest-rule-card > strong {
+    font-size: 13.5px;
+    color: var(--text-primary);
+}
+
+.day-category-matrix-card {
+    margin-bottom: 20px;
+}
+
+/* ==========================================================================
+   Módulo de Vista Previa e Impresión A4 (Etapa 8)
+   ========================================================================== */
+.print-preview-workspace {
+    display: grid;
+    gap: 14px;
+}
+
+.print-preview-toolbar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 12px;
+    align-items: end;
+    padding: 14px 16px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+}
+
+.print-preview-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+.print-preview-meta {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--text-secondary);
+    padding: 0 4px;
+}
+
+.print-preview-meta strong {
+    color: var(--text-primary);
+}
+
+.a4-preview-stage {
+    display: grid;
+    gap: 20px;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: 18px;
+    background: #090D14;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+}
+
+.a4-preview-sheet {
+    background: #FFFFFF;
+    color: #121826;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 22px 26px;
+    display: grid;
+    gap: 14px;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.a4-sheet-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 2px solid #1F3A5F;
+    padding-bottom: 10px;
+}
+
+.a4-sheet-org {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #475569;
+}
+
+.a4-sheet-header h4 {
+    margin: 3px 0 2px;
+    font-size: 19px;
+    font-weight: 700;
+    color: #1F3A5F;
+}
+
+.a4-sheet-header p {
+    margin: 0;
+    font-size: 12.5px;
+    color: #475569;
+}
+
+.a4-sheet-badge {
+    display: inline-block;
+    padding: 5px 12px;
+    background: #EEF2F7;
+    border: 1px solid #1F3A5F;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #1F3A5F;
+    white-space: nowrap;
+}
+
+.a4-sheet-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.a4-sheet-table th {
+    background: #1F3A5F;
+    color: #FFFFFF;
+    font-weight: 700;
+    text-align: left;
+    padding: 7px 8px;
+    border: 1px solid #1F3A5F;
+}
+
+.a4-sheet-table td {
+    padding: 6px 8px;
+    border: 1px solid #CBD5E1;
+    color: #0F172A;
+    vertical-align: middle;
+}
+
+.a4-sheet-table tbody tr:nth-child(even) td {
+    background: #F1F5F9;
+}
+
+.a4-sheet-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+
+.a4-col-center {
+    text-align: center !important;
+}
+
+.a4-col-strong {
+    font-weight: 600;
+}
+
+.a4-col-muted {
+    color: #475569 !important;
+}
+
+.a4-empty-row {
+    text-align: center;
+    padding: 20px !important;
+    color: #64748B !important;
+}
+
+.a4-sheet-footer {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #64748B;
+    padding-top: 6px;
+}
+
+.n3com-a4-print-root {
+    display: none;
+}
+
+@media print {
+    @page {
+        size: A4 landscape;
+        margin: 10mm;
+    }
+
+    body.is-printing-a4-sheets > *:not(#n3com-a4-print-root) {
+        display: none !important;
+    }
+
+    body.is-printing-a4-sheets {
+        background: #FFFFFF !important;
+        color: #000000 !important;
+    }
+
+    body.is-printing-a4-sheets #n3com-a4-print-root {
+        display: block !important;
+    }
+
+    body.is-printing-a4-sheets .a4-preview-sheet {
+        border: 0;
+        padding: 0;
+        border-radius: 0;
+        page-break-after: always;
+        break-after: page;
+    }
+
+    body.is-printing-a4-sheets .a4-preview-sheet:last-child {
+        page-break-after: auto;
+        break-after: auto;
     }
 }
