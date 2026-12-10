@@ -4,22 +4,25 @@ import { DataManager } from '../data/dataManager.js';
 import { SchedulerService } from '../services/scheduler.js';
 import { LogisticsService, fixtureCompare } from '../services/logistics.js';
 import { downloadFixturePdf, downloadFixtureCsv, downloadFixtureSpreadsheet, fixtureRows } from '../services/fixturePdf.js';
+import { PrintService } from '../services/printService.js';
 import { SpecialCrossService } from '../services/specialCrosses.js';
 import { CompetitionEngine, FixtureEngine } from '../engine/index.js';
 import { formatLabelFor } from './formatConfigurator.js';
-import { showToast } from '../ui/feedback.js';
+import { confirmDialog, showToast } from '../ui/feedback.js';
+
+let lastSchedulingFailures = [];
 
 const isOfficialMatch = match => match.confirmado || ['pendiente', 'programado', 'confirmado', 'en_juego', 'finalizado'].includes(match.estado);
 export const PHASE_LABELS = {
     ZONAS: 'Fase de zonas',
     LIGA: 'Todos contra todos / Liga',
-    ZONA_FINAL: 'Zona Final',
+    ZONA_FINAL: 'Segunda fase · Sub-zonas',
     TOP_32: 'Top 32',
     TOP_16: 'Top 16',
     TOP_8: 'Top 8 / Cuartos',
     TOP_4: 'Top 4',
     SEMIFINAL: 'Semifinales · Top 4',
-    THIRD_PLACE: 'Tercer puesto',
+    THIRD_PLACE: 'Definición de puestos',
     FINAL: 'Final'
 };
 const STATUS_LABELS = {
@@ -32,23 +35,24 @@ const STATUS_LABELS = {
 };
 export const CONFLICT_LABELS = {
     court: 'Conflictos de cancha',
-    team: 'Conflictos de equipos',
+    team: 'Conflictos de equipos simultáneos',
+    consecutive: 'Partidos consecutivos del mismo equipo',
     rest: 'Descanso insuficiente',
-    planning: 'Jornada o etapa no habilitada',
+    planning: 'Jornada o categoría no habilitada',
     'no-date': 'Partidos sin día',
     'no-time': 'Partidos sin horario',
     'no-court': 'Partidos sin cancha',
     unscheduled: 'Partidos sin programar',
-    'invalid-court': 'Cancha inválida',
-    'invalid-time': 'Horario inválido',
+    'invalid-court': 'Cancha fuera de servicio o inválida',
+    'invalid-time': 'Horario fuera de jornada',
     category: 'Categoría inválida',
     phase: 'Fase inválida',
     'sports-integrity': 'Integridad deportiva',
     distribution: 'Distribución de canchas'
 };
 
-const capFirst = str => str ? str[0].toUpperCase() + str.slice(1) : '';
-const formatDay = date => date ? capFirst(new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(`${date}T12:00:00`))) : 'Sin fecha asignada';
+const capFirst = str => (str ? str[0].toUpperCase() + str.slice(1) : '');
+const formatDay = date => (date ? capFirst(new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(`${date}T12:00:00`))) : 'Sin fecha asignada');
 const formatDayChip = date => {
     if (!date) return 'Sin fecha';
     const d = new Date(`${date}T12:00:00`);
@@ -69,7 +73,7 @@ export const filterFixtureMatches = (matches, filters = {}) => matches.filter(ma
     && (!filters.categoryId || match.categoriaId === filters.categoryId)
     && (!filters.modality || filters.modality === categoryParts(filters.categories?.find(category => category.id === match.categoriaId)).modality)
     && (!filters.phase || matchPhase(match) === filters.phase)
-    && (!filters.zoneId || match.zonaId === filters.zoneId)
+    && (!filters.zoneId || match.zonaId === filters.zoneId || match.subZoneId === filters.zoneId)
     && (!filters.court || match.cancha === filters.court || match.courtId === filters.court)
     && (!filters.status || match.estado === filters.status)
 ));
@@ -119,21 +123,26 @@ export const initScheduleView = () => {
     const activeTeams = allTeams.filter(team => team.categoriaId === activeCategoryId);
     const calendarDates = DataManager.getCalendarDates(tournamentId);
     const planning = DataManager.getCategoryPlanning(tournamentId, activeCategoryId);
-    const planningDays = planning?.days?.filter(day => calendarDates.includes(day.date)) || calendarDates.map(date => ({ date, stages: [] }));
+    const enabledDatesForCat = calendarDates.filter(date => DataManager.isCategoryEnabledOnDate(tournamentId, activeCategoryId, date));
+    const planningDays = planning?.days?.filter(day => enabledDatesForCat.includes(day.date))
+        || enabledDatesForCat.map(date => ({ date, stages: [] }));
     const courts = DataManager.getTournamentCourts(tournamentId);
+    const activeCourts = DataManager.getActiveTournamentCourts(tournamentId);
+    const courtSummary = LogisticsService.getCourtDistributionSummary(tournamentId);
     const settings = DataManager.getTournamentSchedulingSettings(tournamentId);
     const daySchedules = DataManager.getDaySchedules(tournamentId);
     const previewBlocks = daySchedules.length ? LogisticsService.generateTimeBlocks(tournamentId, daySchedules[0]) : [];
     const firstBlocks = previewBlocks.length ? `${previewBlocks.slice(0, 6).join(', ')}${previewBlocks.length > 6 ? '…' : ''}` : 'primero guardá una jornada en Calendario';
     const conflicts = LogisticsService.getConflicts(tournamentId);
+    const diagnosis = LogisticsService.getAssistantDiagnosis(tournamentId, lastSchedulingFailures);
     const conflictGroups = Map.groupBy(conflicts, issue => issue.type);
     const teamName = id => allTeams.find(team => team.id === id)?.nombre || 'Equipo no disponible';
     const category = id => categories.find(item => item.id === id);
     const zoneName = id => allZones.find(zone => zone.id === id)?.nombre || '';
     const activeTeamOptions = selected => activeTeams.map(team => option(team.id, team.nombre, team.id === selected)).join('');
-    const courtOptions = selected => courts.map(court => option(court.id, court.name, court.id === selected || court.name === selected)).join('');
+    const courtOptions = selected => activeCourts.map(court => option(court.id, court.name, court.id === selected || court.name === selected)).join('');
     const dateOptions = selected => `${selected && !calendarDates.includes(selected) ? option(selected, `${formatDay(selected)} · fuera del calendario`, true) : ''}${calendarDates.map(date => option(date, formatDay(date), date === selected)).join('')}`;
-    const stageSummary = day => day.stages?.length ? day.stages.map(stage => PHASE_LABELS[stage] || (stage === 'GARANTIZADOS' ? 'Partidos garantizados' : stage)).join(' · ') : 'Sin etapas configuradas';
+    const stageSummary = day => (day.stages?.length ? day.stages.map(stage => PHASE_LABELS[stage] || (stage === 'GARANTIZADOS' ? 'Partidos garantizados' : stage)).join(' · ') : 'Habilitada');
     const modalities = [...new Set(categories.map(item => categoryParts(item).modality).filter(Boolean))];
     const activeFormat = CompetitionEngine.getCategoryFormat(tournamentId, activeCategoryId);
     const activeRounds = FixtureEngine.getRoundsOverview(tournamentId, activeCategoryId, activeFormat.config.formatId === 'TODOS_CONTRA_TODOS' || activeFormat.config.formatId === 'LIGA_RONDAS' ? 'LIGA' : null);
@@ -145,29 +154,45 @@ export const initScheduleView = () => {
     const specialTeamOption = team => `<option value="${escapeHtml(team.id)}"${team.missing ? '' : ' disabled'}>${escapeHtml(`${team.nombre} — ${team.matches}/${team.required} partidos${team.missing ? ` · faltan ${team.missing}` : ' · completo'}`)}</option>`;
     const specialCrossMarkup = specialCrosses?.available ? `<section class="special-crosses panel-control" aria-label="Cruces especiales de +50 Mixto"><div class="form-title"><div><h3>Cruces especiales — +50 Mixto</h3><p>Algunos equipos de Zona C y Zona D necesitan completar partidos garantizados. Elegí manualmente los enfrentamientos que querés sumar.</p></div><span class="calendar-chip">SOLO C ↔ D</span></div><div class="special-cross-status"><div><h4>Zona C</h4><ul>${specialCrosses.zones[0].teams.map(team => `<li><strong>${escapeHtml(team.nombre)}</strong><span>${team.matches}/${team.required} partidos${team.missing ? ` · faltan ${team.missing}` : ' · completo'}</span></li>`).join('')}</ul></div><strong class="special-cross-vs">VS</strong><div><h4>Zona D</h4><ul>${specialCrosses.zones[1].teams.map(team => `<li><strong>${escapeHtml(team.nombre)}</strong><span>${team.matches}/${team.required} partidos${team.missing ? ` · faltan ${team.missing}` : ' · completo'}</span></li>`).join('')}</ul></div></div><form id="special-cross-form" class="form-grid"><label class="form-field">Equipo Zona C<select name="local" required><option value="">Seleccionar</option>${specialCrosses.zones[0].teams.map(team => specialTeamOption(team)).join('')}</select></label><label class="form-field">Equipo Zona D<select name="visitante" required><option value="">Seleccionar</option>${specialCrosses.zones[1].teams.map(team => specialTeamOption(team)).join('')}</select></label><button class="btn-secondary" type="submit">Crear enfrentamiento</button></form></section>` : '';
 
-    const opsOpenByDefault = official.length === 0 || drafts.length > 0 || conflicts.length > 0;
-    const defaultHeaderDate = calendarDates.length
-        ? (calendarDates.length === 1 ? formatDay(calendarDates[0]) : `${formatDay(calendarDates[0])}`)
-        : 'Todas las jornadas';
+    const hasAssistantAlerts = conflicts.length > 0 || lastSchedulingFailures.length > 0;
+    const opsOpenByDefault = official.length === 0 || drafts.length > 0 || hasAssistantAlerts;
+    const defaultHeaderDate = calendarDates.length ? formatDay(calendarDates[0]) : 'Todas las jornadas';
+
+    // Numeración global correlativa de cada partido oficial
+    const matchNumberMap = new Map(official.map((m, idx) => [m.id, idx + 1]));
 
     view.innerHTML = `
         <div class="fixture-heading page-header">
             <div class="page-header-main">
                 <span class="eyebrow page-eyebrow">PROGRAMACIÓN</span>
                 <h1>Fixture general</h1>
-                <p id="fixture-header-subtitle">${escapeHtml(defaultHeaderDate)} · ${official.length} partido${official.length === 1 ? '' : 's'} · ${courts.length} cancha${courts.length === 1 ? '' : 's'}</p>
+                <p id="fixture-header-subtitle">${escapeHtml(defaultHeaderDate)} · ${official.length} partido${official.length === 1 ? '' : 's'} · ${activeCourts.length} cancha${activeCourts.length === 1 ? '' : 's'} activa${activeCourts.length === 1 ? '' : 's'}</p>
             </div>
             <div class="page-header-actions fixture-export-actions">
                 <button id="btn-toggle-fixture-filters" class="btn-secondary" type="button" aria-expanded="false">Filtrar</button>
                 <button id="btn-toggle-schedule-ops" class="btn-secondary" type="button" aria-expanded="${opsOpenByDefault}">Armar y programar</button>
+                <button id="btn-open-a4-preview-top" class="btn-secondary" type="button">Planillas A4 / Imprimir</button>
                 <button id="export-fixture-full" class="btn-primary" type="button">Exportar PDF</button>
             </div>
         </div>
 
+        ${official.length > 0 ? `
+            <div class="court-balance-strip" aria-label="Distribución automática de partidos por cancha">
+                <span class="court-balance-label">REPARTO AUTOMÁTICO DE CANCHAS:</span>
+                <div class="court-balance-pills">
+                    ${courtSummary.courts.map(c => `
+                        <span class="court-balance-pill ${c.active ? '' : 'is-inactive'}">
+                            <strong>${escapeHtml(c.name)}</strong>: ${c.assigned} partido${c.assigned === 1 ? '' : 's'}${c.active ? '' : ' (fuera de servicio)'}
+                        </span>`).join('')}
+                </div>
+                <span class="chip-pill ${courtSummary.balanced ? 'chip-green' : 'chip-amber'}">${courtSummary.balanced ? 'EQUILIBRADO' : 'REORGANIZAR'}</span>
+            </div>
+        ` : ''}
+
         <details id="schedule-ops-drawer" class="collapsible-panel schedule-ops-drawer" ${opsOpenByDefault ? 'open' : 'hidden'}>
             <summary>
-                <span>Emparejamientos, canchas y programación automática</span>
-                <span class="chip-pill ${conflicts.length ? 'chip-amber' : 'chip-green'}">${conflicts.length ? `${conflicts.length} ALERTA${conflicts.length === 1 ? '' : 'S'}` : 'LISTO'}</span>
+                <span>Motor inteligente de fixture, canchas y descansos</span>
+                <span class="chip-pill ${hasAssistantAlerts ? 'chip-amber' : 'chip-green'}">${hasAssistantAlerts ? `${conflicts.length + lastSchedulingFailures.length} ALERTA${(conflicts.length + lastSchedulingFailures.length) === 1 ? '' : 'S'}` : 'LISTO'}</span>
             </summary>
             <div class="collapsible-body">
                 ${categories.length > 1 ? `
@@ -176,34 +201,47 @@ export const initScheduleView = () => {
                     </div>
                 ` : ''}
 
-                <section class="schedule-conflicts ${conflicts.length ? 'has-conflicts' : ''}" aria-live="polite">
+                <section class="schedule-conflicts ${hasAssistantAlerts ? 'has-conflicts' : ''}" aria-live="polite">
                     <div>
-                        <h3>Estado del fixture</h3>
-                        <p>${conflicts.length ? 'Revisá cada situación antes de cerrar el fixture.' : 'No se detectaron conflictos logísticos.'}</p>
+                        <h3>Asistente de validación</h3>
+                        <p>${escapeHtml(diagnosis.headline)}</p>
                     </div>
-                    <div class="conflict-groups">${conflicts.length ? `<ul>${[...conflictGroups].map(([type, items]) => `<li class="conflict-group"><strong>${escapeHtml(CONFLICT_LABELS[type] || type)} (${items.length})</strong><ul>${items.slice(0, 4).map(issue => `<li>${escapeHtml(issue.message)}</li>`).join('')}${items.length > 4 ? `<li class="conflict-more">+${items.length - 4} situación(es) más…</li>` : ''}</ul></li>`).join('')}</ul>` : '<p>Cuando falte una cancha, un horario o exista un solape, se indica acá con el partido afectado.</p>'}</div>
-                    <span class="match-status ${conflicts.length ? 'pending' : 'finished'}">${conflicts.length ? `${conflicts.length} ALERTA${conflicts.length === 1 ? '' : 'S'}` : 'LISTO'}</span>
+                    <div class="conflict-groups">
+                        ${lastSchedulingFailures.length ? `
+                            <div class="conflict-group" style="margin-bottom:10px;">
+                                <strong>Encuentros que requieren ajuste (${lastSchedulingFailures.length})</strong>
+                                <ul>${lastSchedulingFailures.slice(0, 5).map(f => `<li>${escapeHtml(f.label)} — ${escapeHtml(f.reasons.join(' · '))}</li>`).join('')}</ul>
+                            </div>` : ''}
+                        ${conflicts.length ? `<ul>${[...conflictGroups].map(([type, items]) => `<li class="conflict-group"><strong>${escapeHtml(CONFLICT_LABELS[type] || type)} (${items.length})</strong><ul>${items.slice(0, 4).map(issue => `<li>${escapeHtml(issue.message)}</li>`).join('')}${items.length > 4 ? `<li class="conflict-more">+${items.length - 4} situación(es) más…</li>` : ''}</ul></li>`).join('')}</ul>` : ''}
+                        ${diagnosis.suggestions.length ? `
+                            <div class="assistant-suggestions">
+                                <strong>Alternativas sugeridas por el sistema:</strong>
+                                <ul>${diagnosis.suggestions.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ul>
+                            </div>` : (!hasAssistantAlerts ? '<p>Categorías intercaladas, sin partidos consecutivos del mismo equipo y carga equilibrada entre canchas.</p>' : '')}
+                    </div>
+                    <span class="match-status ${hasAssistantAlerts ? 'pending' : 'finished'}">${hasAssistantAlerts ? 'REVISAR' : 'VALIDADO'}</span>
                 </section>
 
                 <section class="pairing-context panel-control">
                     <div class="form-title">
                         <div>
-                            <h3>Emparejamientos — ${escapeHtml(activeCategory.nombre)}</h3>
-                            <p>Modalidad: <strong>${escapeHtml(formatLabelFor(activeFormat.config))}</strong>. Generá los cruces de la categoría y luego programá el torneo completo.</p>
+                            <h3>Generación de encuentros — ${escapeHtml(activeCategory.nombre)}</h3>
+                            <p>Modalidad: <strong>${escapeHtml(formatLabelFor(activeFormat.config))}</strong>. Podés generar por categoría o armar y mezclar todo el torneo en 1 clic.</p>
                         </div>
-                        <span class="calendar-chip">${planning ? 'PLANIFICADA' : 'SIN PLANIFICAR'}</span>
+                        <span class="calendar-chip">${planning ? 'PLANIFICADA' : 'HABILITADA'}</span>
                     </div>
                     <div class="pairing-day-selector">
-                        <label class="form-field">Jornada
-                            <select id="pairing-day">${planningDays.map(day => option(day.date, `${formatDay(day.date)} — ${stageSummary(day)}`)).join('')}</select>
+                        <label class="form-field">Jornada inicial sugerida
+                            <select id="pairing-day">${planningDays.length ? planningDays.map(day => option(day.date, `${formatDay(day.date)} — ${stageSummary(day)}`)).join('') : option('', 'Sin jornadas habilitadas para esta categoría')}</select>
                         </label>
                         <div id="pairing-day-context" class="pairing-day-context"></div>
                     </div>
                     ${roundsByeSummary}
                     <div class="form-actions">
-                        <button id="btn-generar-emparejamientos" class="btn-secondary" type="button">Generar emparejamientos</button>
-                        <button id="btn-confirmar-emparejamientos" class="btn-primary" type="button">Confirmar emparejamientos</button>
-                        <button id="btn-generar-programacion" class="btn-primary btn-large" type="button">Programar todos los partidos</button>
+                        <button id="btn-generar-emparejamientos" class="btn-secondary" type="button">1. Generar cruces (${escapeHtml(activeCategory.nombre)})</button>
+                        <button id="btn-confirmar-emparejamientos" class="btn-secondary" type="button" ${drafts.length ? '' : 'disabled'}>2. Confirmar borradores (${drafts.length})</button>
+                        <button id="btn-generar-todo-torneo" class="btn-primary" type="button">Generar y mezclar todas las categorías</button>
+                        <button id="btn-generar-programacion" class="btn-primary" type="button">Programar partidos confirmados</button>
                         <button id="btn-reorganizar-canchas" class="btn-secondary" type="button">Reorganizar canchas</button>
                         <button id="btn-reorganizar-fixture" class="btn-secondary" type="button">Reorganizar fixture completo</button>
                     </div>
@@ -211,7 +249,7 @@ export const initScheduleView = () => {
                         <summary>+ Crear partido manual</summary>
                         <form id="manual-group-match-form">
                             <div class="form-grid">
-                                <label class="form-field">Etapa<select name="phase"><option value="ZONAS">Fase de zonas</option><option value="LIGA">Todos contra todos / Liga</option><option value="ZONA_FINAL">Zona Final</option></select></label>
+                                <label class="form-field">Etapa<select name="phase"><option value="ZONAS">Fase de zonas</option><option value="LIGA">Todos contra todos / Liga</option><option value="ZONA_FINAL">Segunda fase · Sub-zonas</option></select></label>
                                 <label class="form-field">Equipo A<select name="local" required><option value="">Seleccionar</option>${activeTeamOptions('')}</select></label>
                                 <label class="form-field">Equipo B<select name="visitante" required><option value="">Seleccionar</option>${activeTeamOptions('')}</select></label>
                                 <label class="form-field">Fecha<select name="fecha" required>${dateOptions(planningDays[0]?.date)}</select></label>
@@ -231,29 +269,55 @@ export const initScheduleView = () => {
                 <section class="fixture-preview panel-control">
                     <div class="form-title">
                         <div>
-                            <h3>Previsualización de borradores</h3>
-                            <p>Confirmalos para sumarlos al fixture oficial y a la carga de resultados.</p>
+                            <h3>Previsualización de borradores (${escapeHtml(activeCategory.nombre)})</h3>
+                            <p>Revisalos y confirmalos para incluirlos en el fixture oficial.</p>
                         </div>
                         <span class="calendar-chip">${drafts.length} BORRADORES</span>
                     </div>
-                    <div class="draft-fixture-list">${drafts.length ? drafts.map(match => `<div class="draft-fixture-row"><span>${escapeHtml(formatDay(match.fecha))} · ${escapeHtml(zoneName(match.zonaId) || PHASE_LABELS[matchPhase(match)] || '')}${match.ronda ? ` · R${match.ronda}` : ''}</span><strong>${escapeHtml(teamName(match.equipoLocalId))} <span class="vs-sep">vs</span> ${escapeHtml(teamName(match.equipoVisitanteId))}</strong><button type="button" class="eliminar-borrador btn-secondary btn-sm" data-id="${escapeHtml(match.id)}">Quitar</button></div>`).join('') : '<div class="empty-state compact">No hay emparejamientos pendientes de confirmación.</div>'}</div>
+                    <div class="draft-fixture-list">${drafts.length ? drafts.map(match => `<div class="draft-fixture-row"><span>${escapeHtml(formatDay(match.fecha))} · ${escapeHtml(zoneName(match.zonaId) || match.nombreEtapa || PHASE_LABELS[matchPhase(match)] || '')}${match.ronda ? ` · R${match.ronda}` : ''}</span><strong>${escapeHtml(teamName(match.equipoLocalId))} <span class="vs-sep">vs</span> ${escapeHtml(teamName(match.equipoVisitanteId))}</strong><button type="button" class="eliminar-borrador btn-secondary btn-sm" data-id="${escapeHtml(match.id)}">Quitar</button></div>`).join('') : '<div class="empty-state compact">No hay emparejamientos en borrador en esta categoría.</div>'}</div>
                 </section>
 
                 <details class="schedule-editor">
-                    <summary>Configurar canchas y descansos por categoría (${courts.length} cancha${courts.length === 1 ? '' : 's'})</summary>
+                    <summary>Canchas disponibles, descansos y prioridad de categorías (${activeCourts.length}/${courts.length} canchas activas)</summary>
                     <div class="schedule-global-config" style="padding: 14px;">
                         <form id="court-config-form">
-                            <div class="court-config-list">${courts.map(court => `<div class="court-config-row"><label class="form-field">Nombre de cancha<input data-court-id="${escapeHtml(court.id)}" type="text" value="${escapeHtml(court.name)}" required maxlength="40"></label><button class="remove-court btn-secondary" data-court-id="${escapeHtml(court.id)}" type="button">Quitar</button></div>`).join('')}</div>
+                            <p class="helper-text" style="margin-bottom:10px;">El sistema calcula automáticamente cuántos partidos asigna a cada cancha activa sin pedir cupos manuales. Si una cancha deja de estar disponible, desmarcala y reorganizá.</p>
+                            <div class="court-config-list">${courts.map(court => `
+                                <div class="court-config-row">
+                                    <label class="form-field">Nombre de cancha
+                                        <input data-court-id="${escapeHtml(court.id)}" type="text" value="${escapeHtml(court.name)}" required maxlength="40">
+                                    </label>
+                                    <label class="license-toggle" style="align-self:end;min-height:42px;">
+                                        <input type="checkbox" data-court-active="${escapeHtml(court.id)}" ${court.active !== false ? 'checked' : ''}> Activa
+                                    </label>
+                                    <button class="remove-court btn-secondary" data-court-id="${escapeHtml(court.id)}" type="button">Quitar</button>
+                                </div>`).join('')}</div>
                             <div class="form-actions"><button id="add-court" class="btn-secondary" type="button">+ Agregar cancha</button><button class="btn-primary" type="submit">Guardar canchas</button></div>
                         </form>
-                        <div class="logistics-source-summary"><strong>Bloques horarios</strong><p class="helper-text">Duración ${settings.blockDuration} min por bloque, paso ${settings.slotInterval} min (${escapeHtml(firstBlocks)}).</p></div>
+                        <div class="logistics-source-summary"><strong>Bloques horarios</strong><p class="helper-text">Duración ${settings.blockDuration} min por bloque, paso ${settings.slotInterval} min (${escapeHtml(firstBlocks)}). Siempre se exige al menos 1 bloque intermedio entre dos partidos del mismo equipo.</p></div>
                         <form id="block-config-form">
                             <fieldset class="rest-rules">
-                                <legend>Descanso mínimo entre partidos del mismo equipo</legend>
-                                <p class="helper-text">Indicá cuántos bloques completos descansa cada equipo después de jugar.</p>
-                                <div class="rest-rules-list">${categories.map(item => `<label class="form-field rest-rule">${escapeHtml(item.nombre)}<input type="number" min="0" max="20" data-rest-category="${escapeHtml(item.id)}" value="${DataManager.getCategoryRestBlocks(item.id)}" required><small class="helper-text">bloques</small></label>`).join('')}</div>
+                                <legend>Descanso extra y prioridad de programación por categoría</legend>
+                                <p class="helper-text">El descanso mínimo obligatorio de 1 partido intermedio siempre está activo. Acá podés sumar bloques extra o ajustar prioridad.</p>
+                                <div class="rest-rules-list">${categories.map(item => {
+                                    const prio = DataManager.getCategoryPriority(item.id);
+                                    return `
+                                        <div class="rest-rule-card">
+                                            <strong>${escapeHtml(item.nombre)}</strong>
+                                            <label class="form-field rest-rule">Bloques extra
+                                                <input type="number" min="0" max="20" data-rest-category="${escapeHtml(item.id)}" value="${DataManager.getCategoryRestBlocks(item.id)}" required>
+                                            </label>
+                                            <label class="form-field">Prioridad
+                                                <select data-priority-category="${escapeHtml(item.id)}">
+                                                    <option value="high" ${prio === 'high' ? 'selected' : ''}>Alta (turnos tempranos)</option>
+                                                    <option value="normal" ${prio === 'normal' ? 'selected' : ''}>Normal (equilibrada)</option>
+                                                    <option value="low" ${prio === 'low' ? 'selected' : ''}>Baja (turnos posteriores)</option>
+                                                </select>
+                                            </label>
+                                        </div>`;
+                                }).join('')}</div>
                             </fieldset>
-                            <div class="form-actions"><button class="btn-primary" type="submit">Guardar reglas</button></div>
+                            <div class="form-actions"><button class="btn-primary" type="submit">Guardar reglas y prioridades</button></div>
                         </form>
                     </div>
                 </details>
@@ -262,7 +326,7 @@ export const initScheduleView = () => {
 
         <div class="fixture-day-chips-bar" aria-label="Selector rápido de jornada y cancha">
             <div class="fixture-day-chips" role="tablist" aria-label="Días del torneo">
-                ${calendarDates.length > 1 ? `<button type="button" class="day-chip-btn active" data-day-chip="">Todas</button>` : ''}
+                ${calendarDates.length > 1 ? '<button type="button" class="day-chip-btn active" data-day-chip="">Todas</button>' : ''}
                 ${calendarDates.map((date, idx) => `<button type="button" class="day-chip-btn ${calendarDates.length === 1 && idx === 0 ? 'active' : ''}" data-day-chip="${escapeHtml(date)}">${escapeHtml(formatDayChip(date))}</button>`).join('')}
             </div>
             <div class="fixture-court-quick">
@@ -297,8 +361,8 @@ export const initScheduleView = () => {
                         <button id="export-fixture-category" class="btn-secondary btn-sm" type="button">PDF categoría</button>
                         <button id="export-fixture-day" class="btn-secondary btn-sm" type="button">PDF jornada</button>
                         <button id="export-fixture-court" class="btn-secondary btn-sm" type="button">PDF cancha</button>
-                        <button id="export-fixture-filtered" class="btn-secondary btn-sm" type="button">PDF filtrado</button>
-                        <button id="print-fixture" class="btn-secondary btn-sm" type="button">Imprimir</button>
+                        <button id="export-fixture-zone" class="btn-secondary btn-sm" type="button">PDF zona</button>
+                        <button id="print-fixture" class="btn-primary btn-sm" type="button">Vista previa A4 / Imprimir</button>
                     </div>
                 </div>
             </div>
@@ -335,20 +399,24 @@ export const initScheduleView = () => {
         const date = selectedPairingDay();
         const day = planningDays.find(item => item.date === date);
         const hasZoneStage = !planning || day?.stages?.some(stage => ['ZONAS', 'GARANTIZADOS'].includes(stage));
-        view.querySelector('#pairing-day-context').innerHTML = `<strong>${escapeHtml(formatDay(date))}</strong><span>${escapeHtml(stageSummary(day || { stages: [] }))}</span>`;
+        view.querySelector('#pairing-day-context').innerHTML = date
+            ? `<strong>${escapeHtml(formatDay(date))}</strong><span>${escapeHtml(stageSummary(day || { stages: [] }))}</span>`
+            : '<strong>Sin jornadas activas</strong><span>Habilitá la categoría en Días y categorías.</span>';
         view.querySelector('#btn-generar-emparejamientos').disabled = !date || !hasZoneStage;
     };
 
-    const editor = match => match.estado === 'finalizado' ? '' : `<details class="schedule-editor"><summary>Reprogramar</summary><form class="schedule-match-form" data-id="${escapeHtml(match.id)}"><div class="form-grid"><label class="form-field">Día<select name="fecha" required>${dateOptions(match.fecha)}</select></label><label class="form-field">Hora<input name="hora" type="time" value="${escapeHtml(match.hora || '')}" required></label><label class="form-field">Cancha<select name="courtId" required>${courtOptions(match.courtId || match.cancha)}</select></label><label class="form-field">Orden<input name="orden" type="number" min="1" value="${escapeHtml(match.orden || '')}"></label></div><div class="form-actions" style="margin-top:10px;"><button class="btn-primary btn-sm" type="submit">Guardar horario</button><button class="eliminar-partido btn-secondary btn-sm" type="button" data-id="${escapeHtml(match.id)}">Eliminar partido</button></div></form></details>`;
+    const editor = match => (match.estado === 'finalizado' ? '' : `<details class="schedule-editor"><summary>Reprogramar</summary><form class="schedule-match-form" data-id="${escapeHtml(match.id)}"><div class="form-grid"><label class="form-field">Día<select name="fecha" required>${dateOptions(match.fecha)}</select></label><label class="form-field">Hora<input name="hora" type="time" value="${escapeHtml(match.hora || '')}" required></label><label class="form-field">Cancha<select name="courtId" required>${courtOptions(match.courtId || match.cancha)}</select></label><label class="form-field">Orden<input name="orden" type="number" min="1" value="${escapeHtml(match.orden || '')}"></label></div><div class="form-actions" style="margin-top:10px;"><button class="btn-primary btn-sm" type="submit">Guardar horario</button><button class="eliminar-partido btn-secondary btn-sm" type="button" data-id="${escapeHtml(match.id)}">Eliminar partido</button></div></form></details>`);
 
     const card = (match, visibleHora = '') => {
         const parts = categoryParts(category(match.categoriaId));
         const finished = match.estado === 'finalizado';
+        const num = matchNumberMap.get(match.id);
         const stageText = match.zonaId
             ? zoneName(match.zonaId)
-            : (match.nombreEtapa || PHASE_LABELS[matchPhase(match)] || matchPhase(match));
+            : (match.subZoneName || match.nombreEtapa || PHASE_LABELS[matchPhase(match)] || matchPhase(match));
+        const timeDisplay = num ? `#${num}${visibleHora ? ` · ${visibleHora}` : ''}` : (visibleHora || '—');
         return `<article class="fixture-match ${finished ? 'is-finished' : ''}" data-match-id="${escapeHtml(match.id)}">
-            <div class="fixture-cell fixture-cell-time"><strong>${escapeHtml(visibleHora || '—')}</strong></div>
+            <div class="fixture-cell fixture-cell-time"><strong>${escapeHtml(timeDisplay)}</strong></div>
             <div class="fixture-cell fixture-cell-court"><strong>${escapeHtml(match.cancha || 'Sin cancha')}</strong></div>
             <div class="fixture-cell fixture-cell-category"><strong class="fixture-cat-chip" title="${escapeHtml(parts.name)}">${escapeHtml(parts.age)}</strong></div>
             <div class="fixture-cell fixture-cell-stage"><span>${escapeHtml(stageText)}</span></div>
@@ -404,20 +472,26 @@ export const initScheduleView = () => {
                     cancha: court.name,
                     orden: values.get('orden') ? Number(values.get('orden')) : null
                 }]);
-                showToast('Horario actualizado.', { type: 'success' });
+                showToast('Horario y cancha actualizados.', { type: 'success' });
                 initScheduleView();
             } catch (error) {
-                alert(error.message);
+                showToast(error.message, { type: 'error' });
             }
         }));
-        view.querySelectorAll('.eliminar-partido').forEach(button => button.addEventListener('click', () => {
-            if (confirm('¿Eliminar este partido pendiente?')) {
-                try {
-                    DataManager.removeMatch(button.dataset.id);
-                    initScheduleView();
-                } catch (error) {
-                    alert(error.message);
-                }
+        view.querySelectorAll('.eliminar-partido').forEach(button => button.addEventListener('click', async () => {
+            const ok = await confirmDialog({
+                title: '¿Eliminar este partido pendiente?',
+                message: 'El encuentro se quitará del fixture. Los partidos finalizados nunca se modifican.',
+                confirmLabel: 'Eliminar partido',
+                danger: true
+            });
+            if (!ok) return;
+            try {
+                DataManager.removeMatch(button.dataset.id);
+                showToast('Partido eliminado.', { type: 'info' });
+                initScheduleView();
+            } catch (error) {
+                showToast(error.message, { type: 'error' });
             }
         }));
     };
@@ -434,8 +508,8 @@ export const initScheduleView = () => {
         if (headerSub) {
             const labelDate = rawDate && rawDate !== '__none'
                 ? formatDay(rawDate)
-                : (calendarDates.length ? formatDay(calendarDates[0]) : 'Todas las jornadas');
-            headerSub.textContent = `${labelDate} · ${visible.length} partido${visible.length === 1 ? '' : 's'} · ${courts.length} cancha${courts.length === 1 ? '' : 's'}`;
+                : (calendarDates.length === 1 ? formatDay(calendarDates[0]) : 'Todas las jornadas');
+            headerSub.textContent = `${labelDate} · ${visible.length} partido${visible.length === 1 ? '' : 's'} · ${activeCourts.length} cancha${activeCourts.length === 1 ? '' : 's'} activa${activeCourts.length === 1 ? '' : 's'}`;
         }
 
         const startOnly = onlyStartTime();
@@ -466,7 +540,7 @@ export const initScheduleView = () => {
                     <div class="fixture-table-scroll">
                         <div class="fixture-table" role="table">
                             <div class="fixture-table-head" role="row">
-                                <span>${startOnly ? 'INICIO' : 'HORA'}</span>
+                                <span>${startOnly ? 'Nº · INICIO' : 'Nº · HORA'}</span>
                                 <span>CANCHA</span>
                                 <span>CATEGORÍA</span>
                                 <span>ETAPA · ZONA</span>
@@ -480,7 +554,7 @@ export const initScheduleView = () => {
         }).join('') : `
             <div class="empty-state">
                 <strong>${official.length ? 'No hay partidos que coincidan con estos filtros' : 'Todavía no hay partidos confirmados en el fixture'}</strong>
-                <p>${official.length ? 'Probá limpiando los filtros o eligiendo otra jornada.' : 'Usá el panel "Armar y programar" para generar emparejamientos, confirmarlos y asignar horarios.'}</p>
+                <p>${official.length ? 'Probá limpiando los filtros o eligiendo otra jornada.' : 'Usá el panel "Armar y programar" para generar los encuentros y mezclar las categorías.'}</p>
             </div>`;
         bindEditors();
     };
@@ -523,79 +597,164 @@ export const initScheduleView = () => {
     view.querySelector('#court-config-form').addEventListener('submit', event => {
         event.preventDefault();
         try {
-            DataManager.setTournamentCourts(tournamentId, courts.map(court => ({ ...court, name: view.querySelector(`[data-court-id="${court.id}"]`).value })));
+            const nextCourts = courts.map(court => ({
+                ...court,
+                name: view.querySelector(`[data-court-id="${court.id}"]`).value,
+                active: Boolean(view.querySelector(`[data-court-active="${court.id}"]`)?.checked)
+            }));
+            if (!nextCourts.some(c => c.active)) {
+                showToast('Debés mantener al menos una cancha activa para programar partidos.', { type: 'error' });
+                return;
+            }
+            DataManager.setTournamentCourts(tournamentId, nextCourts);
+            showToast('Configuración de canchas guardada.', { type: 'success' });
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     });
     view.querySelector('#add-court').addEventListener('click', () => {
         try {
-            DataManager.setTournamentCourts(tournamentId, [...courts, { id: `court_${Date.now()}`, name: `Cancha ${courts.length + 1}` }]);
+            DataManager.setTournamentCourts(tournamentId, [...courts, { id: `court_${Date.now()}`, name: `Cancha ${courts.length + 1}`, active: true }]);
+            showToast('Cancha agregada.', { type: 'success' });
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     });
     view.querySelectorAll('.remove-court').forEach(button => button.addEventListener('click', () => {
-        if (courts.length === 1) return alert('El torneo debe conservar al menos una cancha.');
+        if (courts.length === 1) {
+            showToast('El torneo debe conservar al menos una cancha.', { type: 'warning' });
+            return;
+        }
         try {
             DataManager.setTournamentCourts(tournamentId, courts.filter(court => court.id !== button.dataset.courtId));
+            showToast('Cancha eliminada.', { type: 'info' });
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     }));
     view.querySelector('#block-config-form').addEventListener('submit', event => {
         event.preventDefault();
         try {
             view.querySelectorAll('[data-rest-category]').forEach(input => DataManager.setCategoryRestBlocks(tournamentId, input.dataset.restCategory, input.value));
+            view.querySelectorAll('[data-priority-category]').forEach(sel => DataManager.setCategoryPriority(tournamentId, sel.dataset.priorityCategory, sel.value));
+            showToast('Reglas de descanso y prioridades actualizadas.', { type: 'success' });
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     });
     view.querySelectorAll('.eliminar-borrador').forEach(button => button.addEventListener('click', () => {
         try { DataManager.removeMatch(button.dataset.id); initScheduleView(); }
-        catch (error) { alert(error.message); }
+        catch (error) { showToast(error.message, { type: 'error' }); }
     }));
     view.querySelector('#btn-generar-emparejamientos').addEventListener('click', () => {
         try {
             const result = SchedulerService.generarFixtureFormato(tournamentId, activeCategoryId, { date: selectedPairingDay() });
-            const warn = result.warnings?.length ? `\n\nAvisos:\n${result.warnings.join('\n')}` : '';
-            alert(`${result.createdCount} emparejamiento${result.createdCount === 1 ? '' : 's'} creado${result.createdCount === 1 ? '' : 's'}.${warn}`);
+            const warn = result.warnings?.length ? ` (${result.warnings.join(' ')})` : '';
+            showToast(`${result.createdCount} emparejamiento${result.createdCount === 1 ? '' : 's'} generado${result.createdCount === 1 ? '' : 's'}.${warn}`, { type: 'success' });
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     });
     view.querySelector('#special-cross-form')?.addEventListener('submit', event => {
         event.preventDefault();
         try {
             const values = new FormData(event.currentTarget);
             SpecialCrossService.create(tournamentId, activeCategoryId, values.get('local'), values.get('visitante'));
+            showToast('Cruce especial creado.', { type: 'success' });
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     });
     view.querySelector('#btn-confirmar-emparejamientos').addEventListener('click', () => {
         try {
             const count = SchedulerService.confirmarEmparejamientos(tournamentId, activeCategoryId);
-            alert(`${count} partido${count === 1 ? '' : 's'} confirmado${count === 1 ? '' : 's'}. Ahora podés programar el torneo completo.`);
+            showToast(`${count} partido${count === 1 ? '' : 's'} confirmado${count === 1 ? '' : 's'}.`, { type: 'success' });
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     });
-    view.querySelector('#btn-generar-programacion').addEventListener('click', () => {
+
+    // Genera, confirma y programa automáticamente todas las categorías listas en 1 clic
+    view.querySelector('#btn-generar-todo-torneo')?.addEventListener('click', () => {
         try {
-            const result = LogisticsService.generateSchedule(tournamentId);
-            alert(`${result.scheduled} partido(s) programado(s) y validados.`);
+            if (!calendarDates.length) {
+                showToast('Primero configurá las fechas y horarios del torneo en Calendario.', { type: 'warning' });
+                return;
+            }
+            let totalCreated = 0;
+            const skipped = [];
+            categories.forEach(cat => {
+                const catTeams = DataManager.getTeamsByTournamentAndCategory(tournamentId, cat.id);
+                if (catTeams.length < 2) return;
+                const existingCatMatches = DataManager.getMatchesByTournamentAndCategory(tournamentId, cat.id);
+                if (!existingCatMatches.length) {
+                    try {
+                        const res = SchedulerService.generarFixtureFormato(tournamentId, cat.id, {});
+                        totalCreated += res.createdCount || 0;
+                    } catch (err) {
+                        skipped.push(`${cat.nombre}: ${err.message}`);
+                        return;
+                    }
+                }
+                try {
+                    SchedulerService.confirmarEmparejamientos(tournamentId, cat.id);
+                } catch (err) {
+                    skipped.push(`${cat.nombre}: ${err.message}`);
+                }
+            });
+
+            const prog = LogisticsService.programTournament(tournamentId);
+            lastSchedulingFailures = prog.failures || [];
+            if (lastSchedulingFailures.length) {
+                showToast(`Se programaron ${prog.scheduled} encuentros y quedaron ${lastSchedulingFailures.length} con conflicto de capacidad/descanso. Revisá las alternativas del asistente.`, { type: 'warning', duration: 6000 });
+            } else if (skipped.length) {
+                showToast(`Programación parcial (${prog.scheduled} partidos). Revisá: ${skipped.join(' | ')}`, { type: 'warning', duration: 6000 });
+            } else {
+                showToast(`Fixture inteligente completado: ${prog.scheduled || official.length} encuentros intercalados y distribuidos en ${activeCourts.length} cancha(s).`, { type: 'success' });
+            }
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) {
+            showToast(error.message, { type: 'error' });
+        }
+    });
+
+    view.querySelector('#btn-generar-programacion').addEventListener('click', () => {
+        const before = LogisticsService.getTournamentMatches(tournamentId);
+        try {
+            const result = LogisticsService.programTournament(tournamentId);
+            if (result.failures.length) {
+                lastSchedulingFailures = result.failures;
+                DataManager.restoreMatches(before);
+                showToast(`Se detectaron ${result.failures.length} encuentro(s) sin bloque válido. El asistente muestra el motivo y cómo resolverlo.`, { type: 'warning', duration: 6000 });
+                initScheduleView();
+                return;
+            }
+            lastSchedulingFailures = [];
+            showToast(`${result.scheduled} partido(s) programado(s) y validados sin conflictos.`, { type: 'success' });
+            initScheduleView();
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     });
     view.querySelector('#btn-reorganizar-canchas').addEventListener('click', () => {
         try {
             const result = LogisticsService.reorganizeCourts(tournamentId);
-            if (!result.validation.valid) throw new Error(result.validation.issues.map(issue => issue.message).join('\n'));
-            alert(`${result.updated} partido(s) reorganizado(s).`);
+            lastSchedulingFailures = [];
+            if (!result.validation.valid) {
+                showToast('Se reasignaron canchas, pero persisten alertas. Revisá el panel del asistente.', { type: 'warning' });
+            } else {
+                showToast(`Distribución de canchas equilibrada (${result.updated} ajuste${result.updated === 1 ? '' : 's'}).`, { type: 'success' });
+            }
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     });
-    view.querySelector('#btn-reorganizar-fixture').addEventListener('click', () => {
-        if (!window.confirm('Se regenerarán horarios y canchas de los partidos no finalizados. ¿Continuar?')) return;
+    view.querySelector('#btn-reorganizar-fixture').addEventListener('click', async () => {
+        const ok = await confirmDialog({
+            title: 'Reorganizar fixture completo',
+            message: 'Se recalcularán horarios y canchas de todos los partidos pendientes, mezclando categorías y respetando descansos. Los partidos finalizados no se tocan. ¿Continuar?',
+            confirmLabel: 'Reorganizar ahora'
+        });
+        if (!ok) return;
         try {
             const result = LogisticsService.reorganizeFixture(tournamentId);
-            alert(`${result.scheduled} partido(s) reprogramado(s) y validados.`);
+            lastSchedulingFailures = [];
+            showToast(`${result.scheduled} partido(s) reprogramado(s) y validados.`, { type: 'success' });
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) {
+            showToast(error.message, { type: 'error', duration: 6000 });
+            initScheduleView();
+        }
     });
     view.querySelector('#manual-group-match-form').addEventListener('submit', event => {
         event.preventDefault();
@@ -619,8 +778,9 @@ export const initScheduleView = () => {
                 orden: values.get('orden') ? Number(values.get('orden')) : null,
                 estado: 'programado'
             });
+            showToast('Partido manual creado.', { type: 'success' });
             initScheduleView();
-        } catch (error) { alert(error.message); }
+        } catch (error) { showToast(error.message, { type: 'error' }); }
     });
     view.querySelectorAll('.fixture-filters select').forEach(select => select.addEventListener('change', renderFixture));
     view.querySelector('#fixture-only-start-time')?.addEventListener('change', renderFixture);
@@ -633,32 +793,38 @@ export const initScheduleView = () => {
         view.querySelectorAll('[data-view-mode]').forEach(item => item.classList.toggle('active', item === button));
         renderFixture();
     }));
+
+    const openPrintModal = (mode = 'full', filterValue = '') => {
+        PrintService.openFixturePrintPreviewModal(tournamentId, {
+            mode,
+            filterValue,
+            phaseLabels: PHASE_LABELS
+        });
+    };
+
+    view.querySelector('#btn-open-a4-preview-top')?.addEventListener('click', () => openPrintModal('full'));
+    view.querySelector('#print-fixture')?.addEventListener('click', () => openPrintModal('full'));
+
     view.querySelector('#export-fixture-full').addEventListener('click', () => downloadFixturePdf(tournament, exportRows({}), 'completo', 'TODAS LAS JORNADAS DEL TORNEO', { onlyStartTime: onlyStartTime() }));
     view.querySelector('#export-fixture-spreadsheet').addEventListener('click', () => downloadFixtureSpreadsheet(tournament, exportRows({}), courts, { onlyStartTime: onlyStartTime() }));
     view.querySelector('#export-fixture-csv')?.addEventListener('click', () => downloadFixtureCsv(tournament, exportRows({}), 'completo'));
     view.querySelector('#export-fixture-category')?.addEventListener('click', () => {
         const selectedCatId = view.querySelector('#fixture-filter-category').value || activeCategoryId;
-        const selectedCat = categories.find(item => item.id === selectedCatId);
-        if (!selectedCat) return alert('Seleccioná una categoría para exportarla.');
-        downloadFixturePdf(tournament, exportRows({ categoryId: selectedCat.id }), selectedCat.nombre.toLowerCase().replace(/\s+/g, '-'), `CATEGORIA: ${selectedCat.nombre.toUpperCase()}`, { onlyStartTime: onlyStartTime() });
+        openPrintModal('category', selectedCatId);
     });
     view.querySelector('#export-fixture-day').addEventListener('click', () => {
         const date = view.querySelector('#fixture-filter-date').value;
-        if (!date || date === '__none') return alert('Seleccioná un día en los filtros para exportarlo.');
-        downloadFixturePdf(tournament, exportRows({ date }), date, `JORNADA: ${formatDay(date).toUpperCase()}`, { onlyStartTime: onlyStartTime() });
+        openPrintModal('day', date && date !== '__none' ? date : '');
     });
     view.querySelector('#export-fixture-court').addEventListener('click', () => {
         const courtId = view.querySelector('#fixture-filter-court').value;
         const court = courts.find(item => item.id === courtId);
-        if (!court) return alert('Seleccioná una cancha en los filtros para exportarla.');
-        downloadFixturePdf(tournament, exportRows({ courtId, courtName: court.name }), court.name.toLowerCase().replace(/\s+/g, '-'), `CANCHA: ${court.name.toUpperCase()}`, { onlyStartTime: onlyStartTime() });
+        openPrintModal('court', court?.name || '');
     });
-    view.querySelector('#export-fixture-filtered')?.addEventListener('click', () => {
-        const f = currentFilters();
-        const courtObj = courts.find(item => item.id === f.court);
-        const rows = exportRows({ date: f.date, categoryId: f.categoryId, modality: f.modality, phase: f.phase, zoneId: f.zoneId, courtId: courtObj?.id, courtName: courtObj?.name, status: f.status });
-        downloadFixturePdf(tournament, rows, 'filtrado', 'FIXTURE FILTRADO VIGENTE', { onlyStartTime: onlyStartTime() });
+    view.querySelector('#export-fixture-zone')?.addEventListener('click', () => {
+        const zId = view.querySelector('#fixture-filter-zone').value;
+        openPrintModal('zone', zId || '');
     });
-    view.querySelector('#print-fixture').addEventListener('click', () => window.print());
+
     renderFixture();
 };
