@@ -1,6 +1,8 @@
 // Motor central orquestador de competición N3com.
-// Punto único de entrada para Escritorio (Electron) y Web, manteniendo compatibilidad total
-// con los torneos persistidos y servicios previos mientras habilita los Formatos A–F.
+// Punto único de entrada para los tres métodos oficiales:
+//   1. Águilas Doradas  (ZONAS_SUBZONAS y TODOS_CONTRA_TODOS)
+//   2. Top 16           (Top16Engine: partidos garantizados → 1.ºv16.º…8.ºv9.º → cuartos → semis → final)
+//   3. Cruces           (CrucesEngine: partidos garantizados → 1.ºv4.º y 2.ºv3.º → final sin tercer puesto)
 
 import { DataManager } from '../data/dataManager.js';
 import { FormatRegistry } from './formatRegistry.js';
@@ -11,61 +13,33 @@ import { StandingsEngine } from './standingsEngine.js';
 import { ResultsEngine, isMatchFinished, isOfficialMatch } from './resultsEngine.js';
 import { QualificationEngine } from './qualificationEngine.js';
 import { KnockoutEngine } from './knockoutEngine.js';
-import { FinalStageEngine } from './finalStageEngine.js';
 import { ReclassificationEngine } from './reclassificationEngine.js';
+import { Top16Engine } from './top16Engine.js';
+import { CrucesEngine } from './crucesEngine.js';
 import { ZoneDistributionEngine } from './zoneDistributionEngine.js';
 
 const resolveStagesForConfig = config => {
-    if (config.formatId === 'PERSONALIZADO' && Array.isArray(config.stages)) {
-        return config.stages;
-    }
-    if (config.formatId === 'ZONAS_ELIMINATORIAS') {
+    if (config.formatId === 'TOP_16' || config.formatId === 'CRUCES') {
         return [
             {
                 type: 'ZONAS',
-                groupMode: config.groupMode || 'guaranteed',
-                qualificationMode: config.qualificationMode || 'general_top_n',
-                qualifiersTotal: config.qualifiersTotal,
-                qualifiersPerZone: config.qualifiersPerZone,
-                bestOthers: config.bestOthers || 0,
-                seedingMode: config.seedingMode || 'overall_rank'
-            },
-            {
-                type: 'ELIMINATORIAS',
-                thirdPlace: Boolean(config.thirdPlace),
-                bracketStyle: config.bracketStyle || 'standard'
-            }
-        ];
-    }
-    if (config.formatId === 'TODOS_CONTRA_TODOS' || config.formatId === 'LIGA_RONDAS') {
-        const stages = [{ type: 'LIGA', vueltas: config.vueltas || 1, maxRounds: config.maxRounds || null }];
-        if (config.includePlayoffs && config.qualifiersTotal >= 2) {
-            stages[0].qualificationMode = 'general_top_n';
-            stages[0].qualifiersTotal = config.qualifiersTotal;
-            stages.push({ type: 'ELIMINATORIAS', thirdPlace: Boolean(config.thirdPlace), bracketStyle: config.bracketStyle || 'standard' });
-        }
-        return stages;
-    }
-    if (config.formatId === 'ZONAS_ZONA_FINAL') {
-        return [
-            {
-                type: 'ZONAS',
-                groupMode: config.groupMode || 'round_robin',
-                qualificationMode: config.qualificationMode || 'per_zone',
-                qualifiersTotal: config.qualifiersTotal,
-                qualifiersPerZone: config.qualifiersPerZone || 2,
-                bestOthers: config.bestOthers || 0,
+                groupMode: 'guaranteed',
+                qualificationMode: 'general_top_n',
+                qualifiersTotal: config.formatId === 'CRUCES' ? 4 : 16,
                 seedingMode: 'overall_rank'
             },
             {
-                type: 'ZONA_FINAL',
-                carryOverMode: config.carryOverMode || 'reset',
-                vueltas: config.finalVueltas || 1
+                type: 'ELIMINATORIAS',
+                thirdPlace: config.formatId === 'CRUCES' ? false : Boolean(config.thirdPlace),
+                bracketStyle: 'standard'
             }
         ];
     }
-    if (config.formatId === 'ELIMINACION_DIRECTA') {
-        return [{ type: 'ELIMINATORIAS', thirdPlace: Boolean(config.thirdPlace), bracketStyle: 'standard' }];
+    if (config.formatId === 'TODOS_CONTRA_TODOS') {
+        return [
+            { type: 'LIGA', vueltas: 1, qualificationMode: 'general_top_n', qualifiersTotal: config.qualifiersTotal || 4 },
+            { type: 'ELIMINATORIAS', thirdPlace: Boolean(config.thirdPlace), bracketStyle: 'standard' }
+        ];
     }
     if (config.formatId === 'ZONAS_SUBZONAS') {
         return [
@@ -86,8 +60,9 @@ export const CompetitionEngine = {
     ResultsEngine,
     QualificationEngine,
     KnockoutEngine,
-    FinalStageEngine,
     ReclassificationEngine,
+    Top16Engine,
+    CrucesEngine,
     ZoneDistributionEngine,
 
     listFormats() {
@@ -172,26 +147,31 @@ export const CompetitionEngine = {
         const byZone = StandingsEngine.calculateZoneTables(torneoId, categoriaId, options);
         const matches = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId);
         const hasSubZones = matches.some(match => match.phase === 'ZONA_FINAL' && match.subZoneId);
-        const hasFinalGroup = matches.some(match => match.phase === 'ZONA_FINAL' && !match.subZoneId);
-        let finalGroup = null;
-        if (hasFinalGroup) {
-            const stages = resolveStagesForConfig(config);
-            const finalStage = stages.find(stage => stage.type === 'ZONA_FINAL');
-            const carryOverMode = finalStage?.carryOverMode || config.carryOverMode || 'reset';
-            finalGroup = FinalStageEngine.getFinalGroupStandings(torneoId, categoriaId, { carryOverMode });
-        }
         const subZones = hasSubZones ? ReclassificationEngine.getSubZoneStandings(torneoId, categoriaId) : [];
         const finalClassification = StandingsEngine.calculateFinalClassification(torneoId, categoriaId);
-        return { general, byZone, finalGroup, subZones, finalClassification, formatId: config.formatId };
+        return { general, byZone, subZones, finalClassification, formatId: config.formatId };
     },
 
     getQualifiedTeams(torneoId, categoriaId, options = {}) {
         const { config } = this.getCategoryFormat(torneoId, categoriaId);
+        if (config.formatId === 'TOP_16') {
+            return Top16Engine.getQualifiedTop16(torneoId, categoriaId, {
+                requireCompleted: options.requireCompleted !== false,
+                standingsRules: {
+                    mode: config.standingsMode || 'wins',
+                    tiebreakers: config.tiebreakers,
+                    pointsSystem: config.pointsSystem
+                }
+            });
+        }
+        if (config.formatId === 'CRUCES') {
+            return CrucesEngine.getQualifiedTop4(torneoId, categoriaId, {
+                requireCompleted: options.requireCompleted !== false
+            });
+        }
         const stages = resolveStagesForConfig(config);
         const sourceStage = stages[0] || {};
-        const sourcePhases = sourceStage.type === 'LIGA' || sourceStage.type === 'TODOS_CONTRA_TODOS'
-            ? ['LIGA']
-            : (options.sourcePhases || ['ZONAS']);
+        const sourcePhases = sourceStage.type === 'LIGA' ? ['LIGA'] : (options.sourcePhases || ['ZONAS']);
         return QualificationEngine.qualifyTeams(torneoId, categoriaId, {
             qualificationMode: options.qualificationMode ?? sourceStage.qualificationMode ?? config.qualificationMode ?? 'general_top_n',
             qualifiersTotal: options.qualifiersTotal ?? sourceStage.qualifiersTotal ?? config.qualifiersTotal,
@@ -208,17 +188,16 @@ export const CompetitionEngine = {
         });
     },
 
-    // Avanza automáticamente a la siguiente etapa prevista por el formato (Zona Final o Eliminatorias).
-    // Respeta estrictamente la regla de no crear eliminatorias en formatos que no las contemplan.
+    // Avanza automáticamente a la siguiente etapa prevista por el método (sub-zonas, cruces o eliminatorias).
     advanceStage(torneoId, categoriaId, options = {}) {
         const { config } = this.getCategoryFormat(torneoId, categoriaId);
         const stages = resolveStagesForConfig(config);
         const matches = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId);
 
         const hasSubZones = matches.some(match => match.phase === 'ZONA_FINAL' && match.subZoneId);
-        const hasFinalGroup = matches.some(match => match.phase === 'ZONA_FINAL' && !match.subZoneId);
         const hasKnockout = matches.some(match => KnockoutEngine.ALL_KNOCKOUT_PHASES.includes(match.phase));
 
+        // 1. Águilas Doradas (+50 / +60): Zonas → Sub-zonas → Semifinales, puestos y Final
         if (config.formatId === 'ZONAS_SUBZONAS') {
             if (!hasSubZones) {
                 const result = ReclassificationEngine.generateSubZoneMatches(torneoId, categoriaId, {
@@ -254,25 +233,26 @@ export const CompetitionEngine = {
             return { stage: 'FINAL', created: [], alreadyExists: true };
         }
 
-        const finalGroupStageIndex = stages.findIndex(stage => stage.type === 'ZONA_FINAL');
-        const knockoutStageIndex = stages.findIndex(stage => stage.type === 'ELIMINATORIAS');
-
-        // 1. Si el formato incluye Zona Final y aún no fue generada, la crea desde los clasificados.
-        if (finalGroupStageIndex > 0 && !hasFinalGroup) {
-            const finalStage = stages[finalGroupStageIndex];
-            const prevStage = stages[finalGroupStageIndex - 1];
-            const qualified = this.getQualifiedTeams(torneoId, categoriaId, {
-                qualificationMode: prevStage.qualificationMode ?? config.qualificationMode ?? 'per_zone',
-                qualifiersTotal: prevStage.qualifiersTotal ?? config.qualifiersTotal,
-                qualifiersPerZone: prevStage.qualifiersPerZone ?? config.qualifiersPerZone ?? 2,
-                bestOthers: prevStage.bestOthers ?? config.bestOthers ?? 0,
-                sourcePhases: prevStage.type === 'LIGA' ? ['LIGA'] : ['ZONAS']
-            });
-            const result = FinalStageEngine.generateFinalGroup(torneoId, categoriaId, qualified, {
-                carryOverMode: finalStage.carryOverMode || config.carryOverMode,
-                vueltas: finalStage.vueltas || config.finalVueltas || 1,
-                confirmImmediately: options.confirmImmediately !== false
-            });
+        // 2. Cruces: Partidos garantizados → 1.º vs 4.º y 2.º vs 3.º → Final (sin tercer puesto)
+        if (config.formatId === 'CRUCES') {
+            const state = CrucesEngine.getState(torneoId, categoriaId);
+            let result;
+            let stageLabel;
+            if (!state.hasCrosses) {
+                const qualified = CrucesEngine.getQualifiedTop4(torneoId, categoriaId, { requireCompleted: true });
+                result = CrucesEngine.generateCrosses(torneoId, categoriaId, qualified);
+                stageLabel = 'CRUCES';
+            } else if (!state.hasFinal) {
+                result = CrucesEngine.generateFinal(torneoId, categoriaId);
+                stageLabel = 'FINAL';
+            } else {
+                if (options.schedule && state.finals.some(f => !f.fecha)) {
+                    SchedulingEngine.scheduleTournament(torneoId);
+                }
+                const currentFinals = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId)
+                    .filter(m => m.phase === 'FINAL');
+                return { stage: 'FINAL', created: [], matches: currentFinals, alreadyExists: true };
+            }
             if (options.schedule && result.created.length) {
                 try {
                     SchedulingEngine.scheduleTournament(torneoId);
@@ -281,39 +261,56 @@ export const CompetitionEngine = {
                     throw error;
                 }
             }
-            return { stage: 'ZONA_FINAL', ...result };
+            return { stage: stageLabel, ...result };
         }
 
-        // 2. Si el formato contempla Eliminatorias posteriores y aún no existen.
-        if (knockoutStageIndex >= 0 && !hasKnockout) {
-            const knockoutStage = stages[knockoutStageIndex];
-            let qualified;
-            if (knockoutStageIndex === 0) {
-                const teams = DataManager.getTeamsByTournamentAndCategory(torneoId, categoriaId);
-                qualified = teams.map((team, index) => ({ ...team, seed: index + 1 }));
-            } else {
-                const prevStage = stages[knockoutStageIndex - 1];
-                if (prevStage.type === 'ZONA_FINAL') {
-                    const fgMatches = matches.filter(match => match.phase === 'ZONA_FINAL');
-                    if (!fgMatches.length || fgMatches.some(match => !isMatchFinished(match))) {
-                        throw new Error('Finalice todos los partidos de la Zona Final antes de generar eliminatorias.');
+        // 3. Top 16: Partidos garantizados → Octavos (1v16, 2v15 ... 8v9), Cuartos, Semifinales y Final
+        if (config.formatId === 'TOP_16') {
+            if (!hasKnockout) {
+                const result = Top16Engine.generateBracket(torneoId, categoriaId, {
+                    thirdPlace: Boolean(options.thirdPlace ?? config.thirdPlace)
+                });
+                if (options.schedule && result.created.length) {
+                    try {
+                        SchedulingEngine.scheduleTournament(torneoId);
+                    } catch (error) {
+                        result.created.forEach(m => { try { DataManager.removeMatch(m.id); } catch { /* noop */ } });
+                        throw error;
                     }
-                    const fgTable = FinalStageEngine.getFinalGroupStandings(torneoId, categoriaId, {
-                        carryOverMode: prevStage.carryOverMode || config.carryOverMode || 'reset'
-                    });
-                    const count = Number(prevStage.qualifiersTotal || fgTable.length);
-                    qualified = fgTable.slice(0, count).map((team, index) => ({ ...team, seed: index + 1 }));
-                } else {
-                    qualified = this.getQualifiedTeams(torneoId, categoriaId, {
-                        qualificationMode: prevStage.qualificationMode ?? config.qualificationMode ?? 'general_top_n',
-                        qualifiersTotal: prevStage.qualifiersTotal ?? config.qualifiersTotal,
-                        qualifiersPerZone: prevStage.qualifiersPerZone ?? config.qualifiersPerZone ?? 2,
-                        bestOthers: prevStage.bestOthers ?? config.bestOthers ?? 0,
-                        seedingMode: prevStage.seedingMode ?? config.seedingMode ?? 'overall_rank',
-                        sourcePhases: prevStage.type === 'LIGA' ? ['LIGA'] : ['ZONAS']
-                    });
                 }
+                return { stage: 'TOP_16', ...result };
             }
+            // Si existía un cuadro progresivo histórico con solo Octavos/Cuartos/Semis, avanza la siguiente ronda
+            const hasFinal = matches.some(m => m.phase === 'FINAL');
+            if (!hasFinal) {
+                const result = KnockoutEngine.advanceProgressiveRound(torneoId, categoriaId, {
+                    reseed: false,
+                    thirdPlace: Boolean(options.thirdPlace ?? config.thirdPlace)
+                });
+                if (options.schedule && result.created?.length) {
+                    try {
+                        SchedulingEngine.scheduleTournament(torneoId);
+                    } catch (error) {
+                        result.created.forEach(m => { try { DataManager.removeMatch(m.id); } catch { /* noop */ } });
+                        throw error;
+                    }
+                }
+                return { stage: result.phase, ...result };
+            }
+            return { stage: 'FINAL', created: [], alreadyExists: true };
+        }
+
+        // 4. Águilas Doradas (+68 Zona única): Todos contra todos → Semifinales (1v4, 2v3), Final y 3.º/4.º
+        const knockoutStageIndex = stages.findIndex(stage => stage.type === 'ELIMINATORIAS');
+        if (knockoutStageIndex > 0 && !hasKnockout) {
+            const knockoutStage = stages[knockoutStageIndex];
+            const prevStage = stages[knockoutStageIndex - 1];
+            const qualified = this.getQualifiedTeams(torneoId, categoriaId, {
+                qualificationMode: prevStage.qualificationMode ?? config.qualificationMode ?? 'general_top_n',
+                qualifiersTotal: prevStage.qualifiersTotal ?? config.qualifiersTotal,
+                seedingMode: prevStage.seedingMode ?? config.seedingMode ?? 'overall_rank',
+                sourcePhases: ['LIGA']
+            });
 
             const result = KnockoutEngine.generateBracket(torneoId, categoriaId, qualified, {
                 thirdPlace: Boolean(options.thirdPlace ?? knockoutStage.thirdPlace ?? config.thirdPlace)
@@ -329,25 +326,11 @@ export const CompetitionEngine = {
             return { stage: 'ELIMINATORIAS', ...result };
         }
 
-        // 3. Si el cuadro eliminatorio ya existe en modo progresivo, avanza a la siguiente ronda.
         if (hasKnockout) {
-            const knockoutStage = stages[knockoutStageIndex] || {};
-            const result = KnockoutEngine.advanceProgressiveRound(torneoId, categoriaId, {
-                reseed: knockoutStage.bracketStyle === 'reseed' || config.seedingMode === 'reseed',
-                thirdPlace: Boolean(options.thirdPlace ?? knockoutStage.thirdPlace ?? config.thirdPlace)
-            });
-            if (options.schedule && result.created?.length) {
-                try {
-                    SchedulingEngine.scheduleTournament(torneoId);
-                } catch (error) {
-                    result.created.forEach(m => { try { DataManager.removeMatch(m.id); } catch { /* noop */ } });
-                    throw error;
-                }
-            }
-            return { stage: result.phase, ...result };
+            return { stage: 'FINAL', created: [], alreadyExists: true };
         }
 
-        throw new Error('Este formato no contempla una etapa eliminatoria o siguiente fase adicional.');
+        throw new Error('Este método no contempla una etapa eliminatoria adicional.');
     },
 
     getCategoryStatus(torneoId, categoriaId) {

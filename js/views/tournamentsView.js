@@ -3,8 +3,8 @@ import { escapeHtml } from '../core/escapeHtml.js';
 import { DataManager } from '../data/dataManager.js';
 import { LicenciaRepo } from '../data/licenseRepo.js';
 import { goToTournament } from '../core/tournamentRoute.js';
-import { FormatRegistry } from '../engine/index.js';
-import { formatLabelFor, TOURNAMENT_MODALITY_PRESETS } from './formatConfigurator.js';
+import { FormatRegistry, METHODS } from '../engine/index.js';
+import { formatLabelFor, OFFICIAL_COMPETITION_METHODS } from './formatConfigurator.js';
 import { icon } from '../ui/icons.js';
 import { showToast } from '../ui/feedback.js';
 
@@ -92,11 +92,9 @@ export const initTorneosVer = async () => {
                     <label class="form-field">Club / Asociación / Sede
                         <input id="torneo-organizacion" type="text" maxlength="90" placeholder="Ej.: Club Los Pioneros · S. C. de Bariloche">
                     </label>
-                    <label class="form-field">Modalidad predeterminada
+                    <label class="form-field">Método de competencia
                         <select id="torneo-formato">
-                            ${TOURNAMENT_MODALITY_PRESETS.map(preset => `<option value="${escapeHtml(preset.key)}">${escapeHtml(preset.title)}</option>`).join('')}
-                            <option value="ZONAS_ZONA_FINAL">Zonas + Zona final</option>
-                            <option value="ELIMINACION_DIRECTA">Eliminación directa</option>
+                            ${OFFICIAL_COMPETITION_METHODS.map(method => `<option value="${escapeHtml(method.id)}">${escapeHtml(method.title)}</option>`).join('')}
                         </select>
                     </label>
                     <label class="form-field">Canchas disponibles
@@ -112,9 +110,9 @@ export const initTorneosVer = async () => {
                         <input id="torneo-fin" type="date">
                     </label>
                     <div class="format-summary">
-                        <strong id="torneo-formato-titulo">${escapeHtml(TOURNAMENT_MODALITY_PRESETS[0].title)}</strong>
-                        <span id="torneo-formato-desc">${escapeHtml(TOURNAMENT_MODALITY_PRESETS[0].subtitle)}</span>
-                        <small>Cada categoría (+40, +50, +60, +68…) puede definir su propia modalidad independiente.</small>
+                        <strong id="torneo-formato-titulo">${escapeHtml(OFFICIAL_COMPETITION_METHODS[0].title)}</strong>
+                        <span id="torneo-formato-desc">${escapeHtml(OFFICIAL_COMPETITION_METHODS[0].description)}</span>
+                        <small>Cada categoría (+40, +50, +60, +68…) puede elegir su propio método de competencia.</small>
                     </div>
                     <div class="form-actions">
                         <button class="btn-primary" type="submit" ${license.disponibles < 1 ? 'disabled' : ''}>Crear torneo</button>
@@ -210,16 +208,10 @@ export const initTorneosVer = async () => {
     const formatDesc = view.querySelector('#torneo-formato-desc');
     formatSelect?.addEventListener('change', () => {
         const val = formatSelect.value;
-        const preset = TOURNAMENT_MODALITY_PRESETS.find(item => item.key === val);
-        if (preset) {
-            formatTitle.textContent = preset.title;
-            formatDesc.textContent = preset.subtitle;
-            return;
-        }
-        const selected = FormatRegistry.get(val);
-        if (selected) {
-            formatTitle.textContent = selected.name;
-            formatDesc.textContent = selected.shortDescription;
+        const method = OFFICIAL_COMPETITION_METHODS.find(item => item.id === val);
+        if (method) {
+            formatTitle.textContent = method.title;
+            formatDesc.textContent = method.description;
         }
     });
 
@@ -228,7 +220,7 @@ export const initTorneosVer = async () => {
         const name = view.querySelector('#torneo-nombre').value.trim();
         const assured = Number(view.querySelector('#torneo-partidos').value);
         const organizacion = view.querySelector('#torneo-organizacion')?.value.trim() || '';
-        const selectedVal = view.querySelector('#torneo-formato')?.value || 'GARANTIZADOS_ACTUAL';
+        const selectedVal = view.querySelector('#torneo-formato')?.value || METHODS.TOP_16;
         const cantidadCanchas = Number(view.querySelector('#torneo-canchas')?.value || 2);
         const startDate = view.querySelector('#torneo-inicio')?.value || '';
         const endDate = view.querySelector('#torneo-fin')?.value || '';
@@ -243,10 +235,9 @@ export const initTorneosVer = async () => {
         const button = event.currentTarget.querySelector('button[type="submit"]');
         button.disabled = true;
         try {
-            const preset = TOURNAMENT_MODALITY_PRESETS.find(item => item.key === selectedVal);
-            const defaultFormatConfig = preset
-                ? preset.build(assured)
-                : FormatRegistry.createConfig(selectedVal);
+            const defaultFormatConfig = FormatRegistry.createMethodConfig(selectedVal, null, {
+                guaranteedMatches: assured
+            });
             await LicenciaRepo.consumirTorneo();
             DataManager.createTournament(name, assured, {
                 organizacion,

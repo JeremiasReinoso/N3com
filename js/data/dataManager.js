@@ -163,22 +163,72 @@ const applyInternalResult = (match, rawSets) => applyMatchSets(match, rawSets);
 
 const advanceBracketWinner = (data, source) => {
     const loserId = source.ganadorId === source.equipoLocalId ? source.equipoVisitanteId : source.equipoLocalId;
-    const propagate = (target, slot, teamId) => {
+    const winnerSeed = source.ganadorId === source.equipoLocalId ? (source.seedLocal ?? null) : (source.seedVisitante ?? null);
+    const loserSeed = loserId === source.equipoLocalId ? (source.seedLocal ?? null) : (source.seedVisitante ?? null);
+    const propagate = (target, slot, teamId, seed) => {
         const currentId = slot === 0 ? target.equipoLocalId : (slot === 1 ? target.equipoVisitanteId : null);
         if (target.estado === 'finalizado' && currentId && currentId !== teamId) {
             throw new Error('No se puede cambiar el ganador de este partido porque la instancia siguiente ya fue finalizada.');
         }
-        if (slot === 0) target.equipoLocalId = teamId;
-        if (slot === 1) target.equipoVisitanteId = teamId;
+        if (slot === 0) {
+            target.equipoLocalId = teamId;
+            if (seed !== null) target.seedLocal = seed;
+        }
+        if (slot === 1) {
+            target.equipoVisitanteId = teamId;
+            if (seed !== null) target.seedVisitante = seed;
+        }
     };
 
     data.matches
         .filter(match => Array.isArray(match.sourceMatchIds) && match.sourceMatchIds.includes(source.id))
-        .forEach(target => propagate(target, target.sourceMatchIds.indexOf(source.id), source.ganadorId));
+        .forEach(target => propagate(target, target.sourceMatchIds.indexOf(source.id), source.ganadorId, winnerSeed));
 
     data.matches
         .filter(match => Array.isArray(match.sourceLoserMatchIds) && match.sourceLoserMatchIds.includes(source.id))
-        .forEach(target => propagate(target, target.sourceLoserMatchIds.indexOf(source.id), loserId));
+        .forEach(target => propagate(target, target.sourceLoserMatchIds.indexOf(source.id), loserId, loserSeed));
+};
+
+// En el método CRUCES, cuando finalizan ambos cruces (1.ºv4.º y 2.ºv3.º), genera automáticamente la Final sin 3.º puesto.
+const autoGenerateCrucesFinalIfReady = (data, source) => {
+    if (phaseFor(source) !== 'SEMIFINAL') return;
+    const category = data.categories.find(item => item.id === source.categoriaId && item.torneoId === source.torneoId);
+    const tournament = data.tournaments.find(item => item.id === source.torneoId);
+    const rawFmt = category?.formatConfig || tournament?.defaultFormatConfig;
+    if (String(rawFmt?.formatId || '').toUpperCase() !== 'CRUCES') return;
+
+    const catMatches = data.matches.filter(m => m.torneoId === source.torneoId && m.categoriaId === source.categoriaId);
+    if (catMatches.some(m => phaseFor(m) === 'FINAL')) return;
+
+    const crosses = catMatches
+        .filter(m => phaseFor(m) === 'SEMIFINAL')
+        .sort((left, right) => Number(left.orden || 0) - Number(right.orden || 0));
+    if (crosses.length !== 2 || crosses.some(m => m.estado !== 'finalizado' || !m.ganadorId)) return;
+    const [cross1, cross2] = crosses;
+    if (cross1.ganadorId === cross2.ganadorId) return;
+
+    data.matches.push(normalizeMatch({
+        id: makeId('partido'),
+        torneoId: source.torneoId,
+        categoriaId: source.categoriaId,
+        zonaId: null,
+        phase: 'FINAL',
+        tipo: 'final',
+        nombreEtapa: 'Final (Ganador Cruce 1 vs Ganador Cruce 2)',
+        bracketKey: 'FINAL',
+        orden: 1,
+        equipoLocalId: cross1.ganadorId,
+        equipoVisitanteId: cross2.ganadorId,
+        seedLocal: cross1.ganadorId === cross1.equipoLocalId ? (cross1.seedLocal ?? 1) : (cross1.seedVisitante ?? 4),
+        seedVisitante: cross2.ganadorId === cross2.equipoLocalId ? (cross2.seedLocal ?? 2) : (cross2.seedVisitante ?? 3),
+        sourceMatchIds: [cross1.id, cross2.id],
+        sourceLoserMatchIds: [],
+        estado: 'pendiente',
+        confirmado: true,
+        fecha: null,
+        hora: null,
+        cancha: null
+    }));
 };
 
 export const DataManager = {
@@ -370,14 +420,6 @@ export const DataManager = {
         if (!category) throw new Error('La categoría no pertenece al torneo seleccionado.');
         category.schedulePriority = clean;
         this._setStorage(data);
-    },
-    setPlayoffConfig(torneoId, categoriaId, config = {}) {
-        const zones = Number(config.zones || 4); const qualifiersPerZone = Number(config.qualifiersPerZone || 2);
-        if (!Number.isInteger(zones) || !Number.isInteger(qualifiersPerZone) || zones < 1 || qualifiersPerZone < 1) throw new Error('La configuración de cruces no es válida.');
-        const data = this._getStorage(); const category = data.categories.find(item => item.id === categoriaId && item.torneoId === torneoId);
-        if (!category) throw new Error('La categoría no pertenece al torneo seleccionado.');
-        category.playoffConfig = { zones, qualifiersPerZone, totalTeams: zones * qualifiersPerZone, format: config.format || 'single_elimination' };
-        this._setStorage(data); return category.playoffConfig;
     },
     getCategoryFormatConfig(torneoId, categoriaId) {
         const data = this._getStorage();
@@ -917,6 +959,7 @@ export const DataManager = {
         if (!match.confirmado && match.estado !== 'programado' && match.estado !== 'finalizado') throw new Error('El partido debe confirmarse antes de cargar un resultado.');
         applyInternalResult(match, sets);
         advanceBracketWinner(data, match);
+        autoGenerateCrucesFinalIfReady(data, match);
         this._setStorage(data);
     },
 

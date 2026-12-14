@@ -145,7 +145,7 @@ export const initScheduleView = () => {
     const stageSummary = day => (day.stages?.length ? day.stages.map(stage => PHASE_LABELS[stage] || (stage === 'GARANTIZADOS' ? 'Partidos garantizados' : stage)).join(' · ') : 'Habilitada');
     const modalities = [...new Set(categories.map(item => categoryParts(item).modality).filter(Boolean))];
     const activeFormat = CompetitionEngine.getCategoryFormat(tournamentId, activeCategoryId);
-    const activeRounds = FixtureEngine.getRoundsOverview(tournamentId, activeCategoryId, activeFormat.config.formatId === 'TODOS_CONTRA_TODOS' || activeFormat.config.formatId === 'LIGA_RONDAS' ? 'LIGA' : null);
+    const activeRounds = FixtureEngine.getRoundsOverview(tournamentId, activeCategoryId, activeFormat.config.formatId === 'TODOS_CONTRA_TODOS' ? 'LIGA' : null);
     const roundsWithByes = activeRounds.filter(item => item.byes.length > 0 && item.matches.length > 0 && ['LIGA', 'ZONA_FINAL'].includes(item.matches[0]?.phase));
     const roundsByeSummary = roundsWithByes.length
         ? `<div class="rounds-bye-summary helper-text" style="margin:8px 0;"><strong>Descansos por ronda (${escapeHtml(activeCategory.nombre)}):</strong> ${roundsWithByes.map(item => `<span>R${item.round}: ${escapeHtml(item.byes.map(t => t.nombre).join(', '))}</span>`).join(' · ')}</div>`

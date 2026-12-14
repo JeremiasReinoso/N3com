@@ -1,7 +1,7 @@
 // Motor central de posiciones y clasificación.
 // Calcula PJ, PG, PP, SF, SC, PF, PC, DIF (sets reales), desempates configurables
 // (incluyendo mini-tabla de enfrentamiento directo para empates de 2 o más equipos),
-// tablas por zona, tabla de Zona Final (cero vs arrastre explícito) y clasificación definitiva.
+// tablas por zona y clasificación definitiva.
 
 import { DataManager } from '../data/dataManager.js';
 import { isMatchFinished } from './resultsEngine.js';
@@ -226,43 +226,6 @@ export const StandingsEngine = {
         });
     },
 
-    // Tabla específica para Zona Final (Formato C / Personalizado).
-    // Exige política explícita: 'reset' (cero puntos) o 'carry_over' (arrastra resultados entre clasificados).
-    calculateFinalGroupTable(torneoId, categoriaId, { qualifiedTeamIds, carryOverMode, rules = {} } = {}) {
-        if (!['reset', 'carry_over'].includes(carryOverMode)) {
-            throw new Error('La Zona Final requiere especificar explícitamente carryOverMode: "reset" o "carry_over".');
-        }
-        const allTeams = DataManager.getTeamsByTournamentAndCategory(torneoId, categoriaId);
-        const allMatches = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId);
-        const finalGroupMatches = allMatches.filter(match => match.phase === 'ZONA_FINAL');
-
-        const inferredIds = [...new Set(finalGroupMatches.flatMap(match => [match.equipoLocalId, match.equipoVisitanteId]).filter(Boolean))];
-        const targetIds = Array.isArray(qualifiedTeamIds) && qualifiedTeamIds.length ? qualifiedTeamIds : inferredIds;
-        const targetSet = new Set(targetIds);
-        const qualifiedTeams = allTeams.filter(team => targetSet.has(team.id));
-
-        let relevantMatches;
-        if (carryOverMode === 'reset') {
-            relevantMatches = finalGroupMatches;
-        } else {
-            const carriedPrior = allMatches.filter(match => (
-                isRegularStandingMatch(match)
-                && isMatchFinished(match)
-                && targetSet.has(match.equipoLocalId)
-                && targetSet.has(match.equipoVisitanteId)
-            ));
-            relevantMatches = [...carriedPrior, ...finalGroupMatches];
-        }
-
-        const category = DataManager.getCategory(categoriaId);
-        const effectiveRules = {
-            mode: rules.mode || category?.formatConfig?.standingsMode || category?.standingsMode || 'wins',
-            tiebreakers: rules.tiebreakers || category?.formatConfig?.tiebreakers,
-            pointsSystem: rules.pointsSystem || category?.formatConfig?.pointsSystem
-        };
-        return calculateTable(qualifiedTeams, relevantMatches, effectiveRules);
-    },
-
     calculateFinalClassification(torneoId, categoriaId) {
         const category = DataManager.getCategory(categoriaId);
         const formatConfig = category?.formatConfig || null;
@@ -353,26 +316,6 @@ export const StandingsEngine = {
                 ...orderedIds.map(id => byId.get(id)).filter(Boolean),
                 ...general.filter(team => !orderedIds.includes(team.id))
             ];
-        }
-
-        // 2. Si el formato es Zonas + Zona Final única y todos los partidos de Zona Final concluyeron.
-        const finalGroupMatches = matches.filter(match => match.phase === 'ZONA_FINAL' && !match.subZoneId);
-        if (finalGroupMatches.length && finalGroupMatches.every(isMatchFinished)) {
-            const carryOverMode = formatConfig?.carryOverMode
-                || formatConfig?.stages?.find(stage => stage.type === 'ZONA_FINAL')?.carryOverMode
-                || 'reset';
-            const finalGroupTable = this.calculateFinalGroupTable(torneoId, categoriaId, { carryOverMode });
-            const rankedIds = new Set(finalGroupTable.map(team => team.id));
-            return [
-                ...finalGroupTable,
-                ...general.filter(team => !rankedIds.has(team.id))
-            ];
-        }
-
-        // 3. Si es Todos contra Todos o Liga por Rondas sin eliminatorias y todos los partidos terminaron.
-        if (['TODOS_CONTRA_TODOS', 'LIGA_RONDAS'].includes(formatConfig?.formatId) && !formatConfig?.includePlayoffs) {
-            const official = matches.filter(match => match.confirmado || match.estado !== 'borrador');
-            if (official.length && official.every(isMatchFinished)) return general;
         }
 
         return null;

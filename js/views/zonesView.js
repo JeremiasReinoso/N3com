@@ -23,7 +23,7 @@ export const initZonasView = () => {
     const teams = DataManager.getTeamsByTournamentAndCategory(tournamentId, categoryId);
     const matches = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
     const formatInfo = CompetitionEngine.getCategoryFormat(tournamentId, categoryId);
-    const needsZones = formatInfo.definition.requiresZones || formatInfo.config.stages?.[0]?.type === 'ZONAS';
+    const needsZones = Boolean(formatInfo.definition.requiresZones);
     const teamName = id => teams.find(team => team.id === id)?.nombre || 'Equipo';
     const freeTeams = teams.filter(team => !team.zonaId);
     const assignedCount = teams.length - freeTeams.length;

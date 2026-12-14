@@ -213,9 +213,6 @@ const initExportsView = () => {
         if (standingsData.finalClassification) {
             sections.push({ title: 'Clasificación final', note: formatLabelFor(config), rows: standingsData.finalClassification });
         }
-        if (standingsData.finalGroup) {
-            sections.push({ title: 'Zona Final', rows: standingsData.finalGroup });
-        }
         if (standingsData.subZones?.length) {
             standingsData.subZones.forEach(sub => sections.push({ title: `2.ª Fase — ${sub.name}`, rows: sub.standings }));
         }

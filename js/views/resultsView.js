@@ -10,11 +10,11 @@ const isOfficialMatch = match => match.confirmado || ['pendiente', 'programado',
 const RESULT_PHASE_LABELS = {
     ZONAS: 'Fase de zonas',
     LIGA: 'Todos contra todos',
-    ZONA_FINAL: 'Zona Final',
+    ZONA_FINAL: 'Segunda fase · Sub-zonas',
     TOP_32: 'Top 32',
     TOP_16: 'Top 16',
     TOP_8: 'Cuartos de final',
-    SEMIFINAL: 'Semifinales',
+    SEMIFINAL: 'Semifinales / Cruces',
     THIRD_PLACE: 'Tercer puesto',
     FINAL: 'Final'
 };
@@ -261,6 +261,13 @@ export function initResultadosView(options = {}) {
             }).filter(set => set && (set.puntosLocal !== '' || set.puntosVisitante !== ''));
             try {
                 DataManager.updateMatchResult(button.dataset.id, sets);
+                if (activeFormat.config.formatId === 'CRUCES' && DataManager.getDaySchedules(tournamentId).length > 0) {
+                    const unscheduledFinal = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId)
+                        .some(m => m.phase === 'FINAL' && !m.fecha);
+                    if (unscheduledFinal) {
+                        try { CompetitionEngine.scheduleTournament(tournamentId); } catch { /* horario manual si jornada llena */ }
+                    }
+                }
                 showToast('Resultado guardado.', { type: 'success', duration: 2400 });
                 refreshKeepingSearch(null);
             } catch (error) {

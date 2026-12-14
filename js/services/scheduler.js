@@ -301,17 +301,15 @@ export const SchedulerService = {
 
     generarFixtureFormato(torneoId, categoriaId, options = {}) {
         const { config } = CompetitionEngine.getCategoryFormat(torneoId, categoriaId);
-        // Preserva el comportamiento exacto histórico para torneos de Zonas garantizados.
-        if (config.formatId === 'ZONAS_ELIMINATORIAS' && (config.groupMode || 'guaranteed') === 'guaranteed' && !options.useEngine) {
+        // Preserva el comportamiento exacto histórico para torneos con etapa de partidos garantizados (Top 16 y Cruces).
+        if (['TOP_16', 'CRUCES'].includes(config.formatId) && (config.groupMode || 'guaranteed') === 'guaranteed' && !options.useEngine) {
             const count = this.generarEmparejamientos(torneoId, categoriaId, options);
             return { createdCount: count, warnings: [], formatId: config.formatId };
         }
         const calendarDates = DataManager.getCalendarDates(torneoId);
         if (!calendarDates.length) throw new Error('Configurá al menos una fecha y su jornada horaria antes de generar partidos.');
-        const result = CompetitionEngine.generateInitialFixture(torneoId, categoriaId, {
-            confirmImmediately: config.formatId === 'ELIMINACION_DIRECTA'
-        });
-        if (result.createdCount > 0 && config.formatId !== 'ELIMINACION_DIRECTA') {
+        const result = CompetitionEngine.generateInitialFixture(torneoId, categoriaId, {});
+        if (result.createdCount > 0) {
             this.redistribuirFechas(torneoId, categoriaId, options.date ? [options.date] : null);
         }
         return { ...result, formatId: config.formatId };
@@ -320,7 +318,7 @@ export const SchedulerService = {
     confirmarEmparejamientos(torneoId, categoriaId) {
         const { config } = CompetitionEngine.getCategoryFormat(torneoId, categoriaId);
         const matches = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId);
-        const isZoneGuaranteed = config.formatId === 'ZONAS_ELIMINATORIAS' && (config.groupMode || 'guaranteed') === 'guaranteed'
+        const isZoneGuaranteed = ['TOP_16', 'CRUCES'].includes(config.formatId) && (config.groupMode || 'guaranteed') === 'guaranteed'
             && matches.some(match => isGroupMatch(match));
         if (isZoneGuaranteed) {
             const validation = this.validateGuaranteedMatches(torneoId, categoriaId);

@@ -143,7 +143,7 @@ export const initEquiposView = (options = {}) => {
     const zones = DataManager.getZonesByTournamentAndCategory(tournamentId, categoryId);
     const teams = DataManager.getTeamsByTournamentAndCategory(tournamentId, categoryId);
     const activeFormat = CompetitionEngine.getCategoryFormat(tournamentId, categoryId);
-    const needsZones = activeFormat?.definition?.requiresZones || activeFormat?.config?.stages?.[0]?.type === 'ZONAS';
+    const needsZones = Boolean(activeFormat?.definition?.requiresZones);
     const formatOpen = Boolean(options.openFormat);
 
     view.innerHTML = `

@@ -1,22 +1,14 @@
-// Motor unificado de generación, confirmación e inspección de fixtures para todos los formatos.
-// Despacha hacia GroupStageEngine, RoundRobinEngine, KnockoutEngine y FinalStageEngine
+// Motor unificado de generación, confirmación e inspección de fixtures de los tres métodos oficiales.
+// Despacha hacia GroupStageEngine y RoundRobinEngine
 // conservando integridad de equipos, unicidad de cruces, rondas y descansos (byes).
 
 import { DataManager } from '../data/dataManager.js';
 import { FormatRegistry } from './formatRegistry.js';
 import { RoundRobinEngine } from './roundRobinEngine.js';
 import { GroupStageEngine } from './groupStageEngine.js';
-import { KnockoutEngine } from './knockoutEngine.js';
 import { ReclassificationEngine } from './reclassificationEngine.js';
 import { ValidationEngine } from './validationEngine.js';
 import { isOfficialMatch } from './resultsEngine.js';
-
-const getInitialStageDefinition = config => {
-    if (config.formatId === 'PERSONALIZADO') {
-        return Array.isArray(config.stages) && config.stages.length ? config.stages[0] : null;
-    }
-    return null;
-};
 
 const createLeagueFixtures = (torneoId, categoriaId, teams, options = {}) => {
     const existing = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId)
@@ -83,19 +75,16 @@ export const FixtureEngine = {
         const validation = FormatRegistry.validate(config, { teamCount: teams.length, zoneCount: zones.length });
         if (!validation.valid) throw new Error(validation.errors.join(' '));
 
-        const customFirst = getInitialStageDefinition(config);
-        const effectiveType = customFirst ? customFirst.type : config.formatId;
+        const effectiveType = config.formatId;
 
-        if (effectiveType === 'ZONAS_ELIMINATORIAS' || effectiveType === 'ZONAS_ZONA_FINAL' || effectiveType === 'ZONAS_SUBZONAS' || effectiveType === 'ZONAS') {
+        if (['TOP_16', 'CRUCES', 'ZONAS_SUBZONAS'].includes(effectiveType)) {
             const groupMode = options.groupMode
-                || customFirst?.groupMode
                 || config.groupMode
-                || (effectiveType === 'ZONAS_ZONA_FINAL' || effectiveType === 'ZONAS_SUBZONAS' ? 'round_robin' : 'guaranteed');
+                || (effectiveType === 'ZONAS_SUBZONAS' ? 'round_robin' : 'guaranteed');
             const guaranteedMatches = options.guaranteedMatches
-                ?? customFirst?.guaranteedMatches
                 ?? config.guaranteedMatches
                 ?? tournament.partidos_asegurados;
-            const vueltas = options.vueltas ?? customFirst?.vueltas ?? config.vueltas ?? 1;
+            const vueltas = options.vueltas ?? config.vueltas ?? 1;
             const groupResult = GroupStageEngine.generateZoneFixtures(torneoId, categoriaId, {
                 mode: groupMode,
                 guaranteedMatches,
@@ -126,29 +115,14 @@ export const FixtureEngine = {
             return groupResult;
         }
 
-        if (effectiveType === 'TODOS_CONTRA_TODOS' || effectiveType === 'LIGA_RONDAS' || effectiveType === 'LIGA') {
-            const vueltas = options.vueltas ?? customFirst?.vueltas ?? config.vueltas ?? 1;
-            const maxRounds = options.maxRounds ?? customFirst?.maxRounds ?? config.maxRounds ?? null;
+        if (effectiveType === 'TODOS_CONTRA_TODOS') {
+            const vueltas = options.vueltas ?? config.vueltas ?? 1;
+            const maxRounds = options.maxRounds ?? null;
             return createLeagueFixtures(torneoId, categoriaId, teams, {
                 vueltas,
                 maxRounds,
                 confirmImmediately: Boolean(options.confirmImmediately)
             });
-        }
-
-        if (effectiveType === 'ELIMINACION_DIRECTA' || effectiveType === 'ELIMINATORIAS') {
-            const orderedTeams = Array.isArray(options.seededTeams) && options.seededTeams.length
-                ? options.seededTeams
-                : teams.map((team, index) => ({ ...team, seed: team.seed || index + 1 }));
-            const thirdPlace = Boolean(options.thirdPlace ?? customFirst?.thirdPlace ?? config.thirdPlace);
-            const bracket = KnockoutEngine.generateBracket(torneoId, categoriaId, orderedTeams, { thirdPlace });
-            return {
-                created: bracket.created,
-                createdCount: bracket.created.length,
-                plan: bracket.plan,
-                alreadyExists: bracket.alreadyExists,
-                warnings: validation.warnings
-            };
         }
 
         throw new Error(`No se encontró generador de fixture para el tipo de fase "${effectiveType}".`);

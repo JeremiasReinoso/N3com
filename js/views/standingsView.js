@@ -114,19 +114,6 @@ export const initStandingsView = () => {
         }));
     }
 
-    if (standingsData.finalGroup) {
-        const carryPolicy = config.carryOverMode === 'carry_over'
-            ? 'Conserva resultados previos entre clasificados'
-            : 'Arranque en 0 puntos';
-        exportSections.push({ title: 'Zona Final', note: carryPolicy, rows: standingsData.finalGroup });
-        cardsMarkup.push(renderTableCard({
-            title: `Zona Final · ${carryPolicy}`,
-            showCardHeader: true,
-            rows: standingsData.finalGroup,
-            highlightPodium: !hasFinal
-        }));
-    }
-
     if (standingsData.subZones && standingsData.subZones.length) {
         standingsData.subZones.forEach(sub => {
             const subSubtitle = sub.tier === 'campeonato'
@@ -143,26 +130,27 @@ export const initStandingsView = () => {
     }
 
     if (standingsData.byZone.length > 1) {
-        const perZoneCut = config.qualificationMode === 'per_zone' ? Number(config.qualifiersPerZone || 0) : 0;
         standingsData.byZone.forEach(({ zone, standings }) => {
             exportSections.push({ title: `Posiciones — ${zone.nombre}`, rows: standings });
             cardsMarkup.push(renderTableCard({
                 title: zone.nombre,
                 showCardHeader: true,
                 rows: standings,
-                cutLine: perZoneCut
+                cutLine: 0
             }));
         });
     }
 
     if (!hasFinal || standingsData.byZone.length <= 1) {
         if (!hasFinal) {
-            const generalTitle = config.formatId === 'TODOS_CONTRA_TODOS' || config.formatId === 'LIGA_RONDAS'
-                ? 'Tabla general de la liga'
+            const generalTitle = config.formatId === 'TODOS_CONTRA_TODOS'
+                ? 'Tabla general de zona única'
                 : 'Clasificación general';
-            const generalCut = config.qualificationMode === 'general_top_n' && config.formatId === 'ZONAS_ELIMINATORIAS'
-                ? Number(config.qualifiersTotal || 0)
-                : 0;
+            const generalCut = config.formatId === 'TOP_16'
+                ? 16
+                : (config.formatId === 'CRUCES'
+                    ? 4
+                    : (config.formatId === 'TODOS_CONTRA_TODOS' ? Number(config.qualifiersTotal || 4) : 0));
             exportSections.push({ title: generalTitle, rows: standingsData.general });
             cardsMarkup.push(renderTableCard({
                 title: generalTitle,

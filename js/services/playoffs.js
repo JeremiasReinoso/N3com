@@ -3,6 +3,7 @@ import { PosicionesService } from './standings.js';
 import { SchedulerService } from './scheduler.js';
 import { KnockoutEngine } from '../engine/knockoutEngine.js';
 import { QualificationEngine } from '../engine/qualificationEngine.js';
+import { FormatRegistry } from '../engine/formatRegistry.js';
 
 // El ranking se congela al crear el cuadro. Las rondas posteriores sólo
 // utilizan el seed original y los ganadores persistidos en los partidos.
@@ -106,6 +107,10 @@ export const PlayoffsService = {
     },
 
     generarTercerPuesto(tournamentId, categoryId) {
+        const { config } = FormatRegistry.resolve(DataManager.getCategoryFormatConfig(tournamentId, categoryId));
+        if (config.formatId === 'CRUCES') {
+            throw new Error('El método Cruces no contempla partido por el tercer puesto.');
+        }
         const existing = stageMatches(tournamentId, categoryId, 'THIRD_PLACE');
         if (existing.length) return existing;
         const semifinales = stageMatches(tournamentId, categoryId, 'SEMIFINAL');

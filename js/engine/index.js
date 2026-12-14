@@ -1,9 +1,8 @@
 export { CompetitionEngine } from './competitionEngine.js';
-export { FormatRegistry, BUILTIN_FORMATS } from './formatRegistry.js';
+export { FormatRegistry, BUILTIN_FORMATS, METHODS, COMPETITION_METHODS, methodOf } from './formatRegistry.js';
 export { RoundRobinEngine, generateRoundRobin, generateGuaranteedRoundRobin } from './roundRobinEngine.js';
 export { GroupStageEngine } from './groupStageEngine.js';
 export { KnockoutEngine, buildBracketPlan, buildStandardSeedOrder, nextPowerOfTwo } from './knockoutEngine.js';
-export { FinalStageEngine } from './finalStageEngine.js';
 export { FixtureEngine } from './fixtureEngine.js';
 export { SchedulingEngine } from './schedulingEngine.js';
 export { StandingsEngine, calculateTable, DEFAULT_POINTS_SYSTEM } from './standingsEngine.js';
@@ -16,3 +15,5 @@ export { RestEngine } from './restEngine.js';
 export { CourtDistributionEngine, calculateTargetCourtQuotas, summarizeCourtDistribution } from './courtDistributionEngine.js';
 export { IntelligentFixtureEngine } from './intelligentFixtureEngine.js';
 export { ConflictAssistantEngine, buildConflictDiagnosis } from './conflictAssistantEngine.js';
+export { Top16Engine, TOP16_OCTAVOS_PAIRS, verifyGuaranteedStageCompleted } from './top16Engine.js';
+export { CrucesEngine } from './crucesEngine.js';

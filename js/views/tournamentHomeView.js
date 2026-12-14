@@ -53,7 +53,7 @@ export function initTournamentHomeView() {
     const zonesReady = categories.length > 0 && categories.every(cat => {
         const fmt = CompetitionEngine.getCategoryFormat(tournamentId, cat.id);
         const teams = DataManager.getTeamsByTournamentAndCategory(tournamentId, cat.id);
-        const needsZones = fmt.definition.requiresZones || fmt.config.stages?.[0]?.type === 'ZONAS';
+        const needsZones = fmt.definition.requiresZones;
         if (!needsZones) return teams.length >= 2;
         const zones = DataManager.getZonesByTournamentAndCategory(tournamentId, cat.id);
         return zones.length >= 1 && teams.length >= 2 && teams.every(t => Boolean(t.zonaId));
@@ -194,7 +194,7 @@ export function initTournamentHomeView() {
                     const format = CompetitionEngine.getCategoryFormat(tournamentId, category.id);
                     const teams = DataManager.getTeamsByTournamentAndCategory(tournamentId, category.id).length;
                     const zones = DataManager.getZonesByTournamentAndCategory(tournamentId, category.id).length;
-                    const needsZones = format.definition.requiresZones || format.config.stages?.[0]?.type === 'ZONAS';
+                    const needsZones = format.definition.requiresZones;
                     const pct = status.officialMatches ? Math.round((status.finishedMatches / status.officialMatches) * 100) : 0;
                     const nextAct = nextActionForCategory({ teams, zones, needsZones, status });
                     const useBlueBtn = !status.champion && nextAct.priority && !categoryBlueAssigned;

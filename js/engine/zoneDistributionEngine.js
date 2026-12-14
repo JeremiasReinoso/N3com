@@ -27,7 +27,7 @@ export const recommendZoneCount = (teamCount, rawConfig = {}) => {
     const preset = config.presetKey || '';
     const scheme = config.subZoneScheme || 'auto';
 
-    if (['TODOS_CONTRA_TODOS', 'LIGA_RONDAS', 'ELIMINACION_DIRECTA'].includes(formatId)) {
+    if (formatId === 'TODOS_CONTRA_TODOS') {
         return 0;
     }
     if (n < 4) {
@@ -59,20 +59,25 @@ export const recommendZoneCount = (teamCount, rawConfig = {}) => {
         return 4;
     }
 
-    // Zonas + Eliminatorias / Zonas + Zona Final
-    const minPerZone = config.qualificationMode === 'per_zone'
-        ? Math.max(2, Number(config.qualifiersPerZone || 2))
-        : 2;
-    const maxAllowedZones = Math.max(1, Math.floor(n / minPerZone));
+    // Top 16 y Cruces (etapa de partidos garantizados)
+    const g = Math.max(1, Number(config.guaranteedMatches || 3));
+    const preferredMinSize = n >= (g + 1) ? (g + 1) : 2;
+    const maxAllowedZones = Math.max(1, Math.floor(n / preferredMinSize));
 
     let ideal;
     if (n <= 5) ideal = 1;
     else if (n <= 8) ideal = 2;
-    else if (n <= 11) ideal = 3;
+    else if (n <= 12) ideal = 3;
     else if (n <= 16) ideal = 4;
     else ideal = Math.max(3, Math.round(n / 4));
 
-    return Math.min(ideal, maxAllowedZones);
+    let chosen = Math.min(ideal, maxAllowedZones);
+    if ((config.groupMode || 'guaranteed') === 'guaranteed' && g % 2 === 1) {
+        while (chosen > 1 && computeBalancedZoneSizes(n, chosen).some(size => (size * g) % 2 === 1)) {
+            chosen -= 1;
+        }
+    }
+    return chosen;
 };
 
 // Planifica cruces interzonales automáticos entre zonas de menor tamaño para minimizar
@@ -248,8 +253,8 @@ export const buildCompetitionProposal = ({ teams = [], zones = [], formatConfig 
         }));
     }
 
-    // 2. Adaptación de clasificados en Liga / Todos contra Todos (ej. Modelo +68 con 3 equipos o 7 equipos)
-    if (['TODOS_CONTRA_TODOS', 'LIGA_RONDAS'].includes(effectiveConfig.formatId)) {
+    // 2. Adaptación de clasificados en Modelo +68 de Águilas Doradas (Zona Única Todos contra Todos + Semifinales)
+    if (effectiveConfig.formatId === 'TODOS_CONTRA_TODOS') {
         const vueltas = Math.max(1, Number(effectiveConfig.vueltas || 1));
         if (effectiveConfig.includePlayoffs) {
             const requestedQ = Number(effectiveConfig.qualifiersTotal || 4);
@@ -325,37 +330,7 @@ export const buildCompetitionProposal = ({ teams = [], zones = [], formatConfig 
         };
     }
 
-    // 3. Eliminación directa pura
-    if (effectiveConfig.formatId === 'ELIMINACION_DIRECTA') {
-        const hasThird = Boolean(effectiveConfig.thirdPlace) && n >= 4;
-        const koMatches = (n - 1) + (hasThird ? 1 : 0);
-        const rounds = Math.ceil(Math.log2(n));
-        const byes = Math.pow(2, rounds) - n;
-        if (byes > 0) {
-            adaptations.push(`Cuadro adaptativo de ${n} equipos: los ${byes} mejores preclasificados avanzan con descanso (bye) en primera ronda, sin partidos ficticios.`);
-        }
-        phasesSummary.push({
-            phase: 1,
-            title: 'Cuadro de Eliminación Directa',
-            detail: `${n} equipos en llave directa${hasThird ? ' con partido por 3.º y 4.º puesto' : ''}.`,
-            matches: koMatches
-        });
-        return {
-            teamCount: n,
-            canApplyDirectly: true,
-            effectiveConfig,
-            proposedZones: [],
-            proposedInterzonalCount: 0,
-            interzonalNote: '',
-            adaptations,
-            phasesSummary,
-            totalTournamentMatches: koMatches,
-            minMatchesPerTeam: 1,
-            maxMatchesPerTeam: rounds
-        };
-    }
-
-    // 4. Formatos con Fase de Zonas (ZONAS_SUBZONAS, ZONAS_ELIMINATORIAS, ZONAS_ZONA_FINAL, PERSONALIZADO)
+    // 3. Métodos con Fase de Zonas (Águilas Doradas ZONAS_SUBZONAS, TOP_16 y CRUCES)
     const desiredZoneCount = recommendZoneCount(n, effectiveConfig);
     const zoneSizes = computeBalancedZoneSizes(n, desiredZoneCount);
     const proposedZones = zoneSizes.map((size, idx) => ({
@@ -564,41 +539,22 @@ export const buildCompetitionProposal = ({ teams = [], zones = [], formatConfig 
         };
     }
 
-    // ZONAS_ELIMINATORIAS
-    if (effectiveConfig.formatId === 'ZONAS_ELIMINATORIAS') {
-        let advancing;
-        if ((effectiveConfig.qualificationMode || 'general_top_n') === 'per_zone') {
-            let qpz = Math.max(1, Number(effectiveConfig.qualifiersPerZone || 2));
-            if (qpz > minSize) {
-                qpz = minSize;
-                effectiveConfig.qualifiersPerZone = qpz;
-                adaptations.push(`Se ajustaron los clasificados por zona a ${qpz} según el tamaño de las zonas (${minSize} equipos).`);
-            }
-            const maxExtra = Math.max(0, n - proposedZones.length * qpz);
-            if (Number(effectiveConfig.bestOthers || 0) > maxExtra) {
-                effectiveConfig.bestOthers = maxExtra;
-            }
-            advancing = proposedZones.length * qpz + Number(effectiveConfig.bestOthers || 0);
-        } else {
-            const requested = Number(effectiveConfig.qualifiersTotal || 8);
-            if (requested > n) {
-                effectiveConfig.qualifiersTotal = n;
-                adaptations.push(`Se adaptó el cuadro eliminatorio de Top ${requested} a los ${n} equipos reales (con descansos automáticos para los mejores clasificados, sin partidos ficticios).`);
-            }
-            advancing = Number(effectiveConfig.qualifiersTotal || n);
+    // TOP_16: Partidos garantizados → Tabla general → Octavos (1v16 … 8v9), Cuartos, Semifinales y Final
+    if (effectiveConfig.formatId === 'TOP_16') {
+        if (n < 16) {
+            adaptations.push(`Top 16 requiere al menos 16 equipos clasificados para generar los octavos de final (actualmente hay ${n} inscriptos).`);
         }
-        const hasThird = Boolean(effectiveConfig.thirdPlace) && advancing >= 4;
-        const koMatches = Math.max(1, advancing - 1) + (hasThird ? 1 : 0);
-        const koRounds = Math.ceil(Math.log2(Math.max(2, advancing)));
+        const hasThird = Boolean(effectiveConfig.thirdPlace);
+        const koMatches = 15 + (hasThird ? 1 : 0);
         phasesSummary.push({
             phase: 2,
-            title: `Fase 2 · Eliminatorias (${advancing} clasificados)`,
-            detail: `Cuadro eliminatorio directo hasta Campeón${hasThird ? ' con 3.º y 4.º puesto' : ''}.`,
+            title: 'Fase 2 · Top 16 (Octavos, Cuartos, Semifinales y Final)',
+            detail: `Los 16 mejores de la tabla general disputan octavos (1.º vs 16.º al 8.º vs 9.º), cuartos, semifinales y final${hasThird ? ' + 3.º puesto' : ''}.`,
             matches: koMatches
         });
         return {
             teamCount: n,
-            canApplyDirectly: true,
+            canApplyDirectly: n >= 2,
             effectiveConfig,
             proposedZones,
             proposedInterzonalCount,
@@ -607,44 +563,41 @@ export const buildCompetitionProposal = ({ teams = [], zones = [], formatConfig 
             phasesSummary,
             totalTournamentMatches: p1IntraMatches + proposedInterzonalCount + koMatches,
             minMatchesPerTeam: p1MinPerTeam,
-            maxMatchesPerTeam: p1MaxPerTeam + koRounds
+            maxMatchesPerTeam: p1MaxPerTeam + 4
         };
     }
 
-    // ZONAS_ZONA_FINAL o PERSONALIZADO
-    let extraMatches = 0;
-    if (effectiveConfig.formatId === 'ZONAS_ZONA_FINAL') {
-        if ((effectiveConfig.qualificationMode || 'per_zone') === 'per_zone') {
-            if (Number(effectiveConfig.qualifiersPerZone || 2) > minSize) {
-                effectiveConfig.qualifiersPerZone = minSize;
-            }
-        } else if (Number(effectiveConfig.qualifiersTotal || 4) > n) {
-            effectiveConfig.qualifiersTotal = n;
-        }
-        const adv = (effectiveConfig.qualificationMode || 'per_zone') === 'per_zone'
-            ? Math.min(n, proposedZones.length * Number(effectiveConfig.qualifiersPerZone || 2) + Number(effectiveConfig.bestOthers || 0))
-            : Math.min(n, Number(effectiveConfig.qualifiersTotal || 4));
-        extraMatches = rrMatchCount(adv) * Number(effectiveConfig.finalVueltas || 1);
-        phasesSummary.push({
-            phase: 2,
-            title: `Fase 2 · Zona Final (${adv} clasificados)`,
-            detail: `Todos contra todos por el título (${effectiveConfig.carryOverMode === 'carry_over' ? 'conserva resultados previos' : 'arranca en 0 puntos'}).`,
-            matches: extraMatches
-        });
+    // CRUCES: Partidos garantizados → Tabla general → 1.º vs 4.º y 2.º vs 3.º → Final (sin tercer puesto)
+    if (n < 4) {
+        adaptations.push(`El método Cruces requiere al menos 4 equipos en la tabla general para generar 1.º vs 4.º y 2.º vs 3.º (actualmente hay ${n}).`);
     }
+    phasesSummary.push(
+        {
+            phase: 2,
+            title: 'Fase 2 · Cruces Eliminatorios (Tabla general)',
+            detail: 'Cruce 1: 1.º vs 4.º · Cruce 2: 2.º vs 3.º (sin partido por el tercer puesto).',
+            matches: 2
+        },
+        {
+            phase: 3,
+            title: 'Fase 3 · Final',
+            detail: 'Ganador del Cruce 1 vs Ganador del Cruce 2.',
+            matches: 1
+        }
+    );
 
     return {
         teamCount: n,
-        canApplyDirectly: true,
+        canApplyDirectly: n >= 2,
         effectiveConfig,
         proposedZones,
         proposedInterzonalCount,
         interzonalNote,
         adaptations,
         phasesSummary,
-        totalTournamentMatches: p1IntraMatches + proposedInterzonalCount + extraMatches,
+        totalTournamentMatches: p1IntraMatches + proposedInterzonalCount + 3,
         minMatchesPerTeam: p1MinPerTeam,
-        maxMatchesPerTeam: p1MaxPerTeam + (extraMatches ? 3 : 0)
+        maxMatchesPerTeam: p1MaxPerTeam + 2
     };
 };
 

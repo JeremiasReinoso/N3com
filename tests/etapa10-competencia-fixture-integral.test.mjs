@@ -440,7 +440,7 @@ test('Impresión A4 (PDF completo, por cancha, por categoría, por jornada y por
     [cat50, cat60].forEach(cat => {
         for (let i = 1; i <= 8; i += 1) DataManager.createTeam(`${cat.nombre} Eq${i}`, cat.id, tournament.id);
         CompetitionEngine.applyCompetitionProposal(tournament.id, cat.id, {
-            formatConfig: { formatId: 'ZONAS_ELIMINATORIAS', groupMode: 'round_robin', qualificationMode: 'per_zone', qualifiersPerZone: 2 },
+            formatConfig: { formatId: 'CRUCES', guaranteedMatches: 3 },
             distributeTeams: true,
             shuffle: false
         });

@@ -2,7 +2,13 @@ import { AppState } from '../core/state.js';
 import { escapeHtml } from '../core/escapeHtml.js';
 import { DataManager } from '../data/dataManager.js';
 import { PlayoffsService } from '../services/playoffs.js';
-import { CompetitionEngine, KnockoutEngine, QualificationEngine } from '../engine/index.js';
+import {
+    CompetitionEngine,
+    CrucesEngine,
+    KnockoutEngine,
+    QualificationEngine,
+    Top16Engine
+} from '../engine/index.js';
 import { formatLabelFor } from './formatConfigurator.js';
 import { showToast } from '../ui/feedback.js';
 
@@ -18,18 +24,21 @@ const PHASE_LABELS = {
 const ORDERED_STAGE_PHASES = ['ZONA_FINAL', 'TOP_32', 'TOP_16', 'TOP_8', 'SEMIFINAL', 'THIRD_PLACE', 'FINAL'];
 
 const nameOf = (teams, id) => teams.find(team => team.id === id)?.nombre || 'Por definir';
-const sourceLabel = (sourceId, matches, isLoser = false) => {
+const sourceLabel = (sourceId, matches, isLoser = false, isCruces = false) => {
     if (!sourceId) return 'Por definir';
     const sourceMatch = matches.find(item => item.id === sourceId);
     if (!sourceMatch) return 'Por definir';
+    if (isCruces && sourceMatch.phase === 'SEMIFINAL') {
+        return `Ganador Cruce ${sourceMatch.orden || 1}`;
+    }
     const stage = { TOP_32: 'Top 32', TOP_16: 'Octavos', TOP_8: 'Cuartos', SEMIFINAL: 'Semifinal' }[sourceMatch.phase] || sourceMatch.phase;
     return `${isLoser ? 'Perdedor' : 'Ganador'} ${stage} ${sourceMatch.orden || 1}`;
 };
-const participant = (match, side, teams, matches) => {
+const participant = (match, side, teams, matches, isCruces = false) => {
     if (match[side]) return nameOf(teams, match[side]);
     const slot = side === 'equipoLocalId' ? 0 : 1;
-    if (match.sourceLoserMatchIds?.[slot]) return sourceLabel(match.sourceLoserMatchIds[slot], matches, true);
-    return sourceLabel(match.sourceMatchIds?.[slot], matches, false);
+    if (match.sourceLoserMatchIds?.[slot]) return sourceLabel(match.sourceLoserMatchIds[slot], matches, true, isCruces);
+    return sourceLabel(match.sourceMatchIds?.[slot], matches, false, isCruces);
 };
 
 const formatScoreDash = score => String(score || '').replace('-', '–');
@@ -43,15 +52,15 @@ const renderMatchMeta = match => {
     return bits.join(' · ');
 };
 
-const renderBracketCard = (match, teams, matches, isFinal = false) => {
+const renderBracketCard = (match, teams, matches, isFinal = false, isCruces = false) => {
     const finished = match.estado === 'finalizado';
     return `
         <article class="bracket-card ${isFinal ? 'is-final-card' : ''}">
             <span class="bracket-card-meta">${escapeHtml(renderMatchMeta(match))}</span>
             <div class="bracket-card-teams">
-                <strong>${escapeHtml(participant(match, 'equipoLocalId', teams, matches))}</strong>
+                <strong>${escapeHtml(participant(match, 'equipoLocalId', teams, matches, isCruces))}</strong>
                 <span class="vs-sep">vs</span>
-                <strong>${escapeHtml(participant(match, 'equipoVisitanteId', teams, matches))}</strong>
+                <strong>${escapeHtml(participant(match, 'equipoVisitanteId', teams, matches, isCruces))}</strong>
             </div>
             <span class="bracket-card-score ${finished ? '' : 'is-pending'}">${finished ? escapeHtml(formatScoreDash(match.score)) : 'Pendiente'}</span>
         </article>`;
@@ -72,99 +81,138 @@ export function initPlayoffsView() {
     const category = DataManager.getCategory(categoryId);
     const teams = DataManager.getTeamsByTournamentAndCategory(tournamentId, categoryId);
     const { config } = CompetitionEngine.getCategoryFormat(tournamentId, categoryId);
-    const catStatus = CompetitionEngine.getCategoryStatus(tournamentId, categoryId);
-    const allMatches = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
-
-    const noFinalStage = ['TODOS_CONTRA_TODOS', 'LIGA_RONDAS'].includes(config.formatId) && !config.includePlayoffs;
-    if (noFinalStage) {
-        controls.innerHTML = `
-            <div class="page-header" style="margin-bottom:0;">
-                <div class="page-header-main">
-                    <span class="page-eyebrow">ELIMINATORIAS · ${escapeHtml(category.nombre.toUpperCase())}</span>
-                    <h1>Cuadro final</h1>
-                    <p>${escapeHtml(formatLabelFor(config))} · Definición directa por tabla general.</p>
-                </div>
-                ${catStatus.champion ? `<div class="page-header-actions"><span class="chip-pill chip-green">Campeón: ${escapeHtml(catStatus.champion.nombre)}</span></div>` : ''}
-            </div>`;
-        container.innerHTML = '<div class="empty-state"><strong>Modalidad sin cruces eliminatorios</strong><p>Esta categoría define el campeón directamente en la pestaña Posiciones.</p></div>';
-        return;
-    }
-
-    const sourcePhases = config.formatId === 'LIGA_RONDAS' || config.formatId === 'TODOS_CONTRA_TODOS' ? ['LIGA'] : ['ZONAS'];
-    const sourceProgress = config.formatId === 'ELIMINACION_DIRECTA'
-        ? { ok: teams.length >= 2, mensaje: teams.length >= 2 ? `${teams.length} equipos listos para eliminación directa` : 'Cargá al menos 2 equipos' }
-        : QualificationEngine.isSourceStageCompleted(tournamentId, categoryId, sourcePhases);
+    const isSubZonesFormat = config.formatId === 'ZONAS_SUBZONAS';
+    const isTop16 = config.formatId === 'TOP_16';
+    const isCruces = config.formatId === 'CRUCES';
 
     let generationWarning = '';
+
+    // En Cruces: si ambos cruces ya terminaron y la final aún no fue creada, la genera automáticamente.
+    if (isCruces) {
+        try {
+            const autoCreated = CrucesEngine.autoGenerateFinalIfReady(tournamentId, categoryId);
+            if (autoCreated?.created?.length && DataManager.getDaySchedules(tournamentId).length > 0) {
+                try { CompetitionEngine.scheduleTournament(tournamentId); } catch { /* el usuario asignará horario en Programación */ }
+            }
+        } catch (error) {
+            generationWarning = error?.message || '';
+        }
+    }
+
+    const allMatches = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
     const stageMatches = allMatches.filter(match => ORDERED_STAGE_PHASES.includes(match.phase));
     const hasKnockout = stageMatches.some(match => KnockoutEngine.ALL_KNOCKOUT_PHASES.includes(match.phase));
     const hasSubZones = stageMatches.some(match => match.phase === 'ZONA_FINAL' && match.subZoneId);
-    const hasFinalGroup = stageMatches.some(match => match.phase === 'ZONA_FINAL' && !match.subZoneId);
-    const isFinalGroupOnly = config.formatId === 'ZONAS_ZONA_FINAL';
-    const isSubZonesFormat = config.formatId === 'ZONAS_SUBZONAS';
 
-    const isLegacyTop16 = config.formatId === 'ZONAS_ELIMINATORIAS'
-        && (config.qualificationMode || 'general_top_n') === 'general_top_n'
-        && Number(config.qualifiersTotal || 16) === 16
-        && teams.length >= 16;
-
-    if (isLegacyTop16 && hasKnockout) {
-        try {
-            let current = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
-            const done = phase => current.filter(m => m.phase === phase).length > 0 && current.filter(m => m.phase === phase).every(m => m.estado === 'finalizado');
-            if (done('TOP_16') && !current.some(m => m.phase === 'TOP_8')) PlayoffsService.generarTop8(tournamentId, categoryId);
-            current = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
-            if (done('TOP_8') && !current.some(m => m.phase === 'SEMIFINAL')) PlayoffsService.generarTop4(tournamentId, categoryId);
-            current = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
-            if (done('SEMIFINAL') && !current.some(m => m.phase === 'FINAL')) PlayoffsService.generarFinal(tournamentId, categoryId);
-        } catch (error) {
-            generationWarning = error?.message || 'No se pudo avanzar automáticamente la siguiente ronda.';
+    // En Top 16 progresivo histórico (cuando sólo se creó TOP_16 sin pre-enlazar TOP_8), avanza automáticamente al terminar cada ronda.
+    if (isTop16 && hasKnockout && teams.length >= 16) {
+        const hasPrelinkedTop8 = stageMatches.some(m => m.phase === 'TOP_8');
+        if (!hasPrelinkedTop8) {
+            try {
+                let current = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
+                const done = phase => current.filter(m => m.phase === phase).length > 0 && current.filter(m => m.phase === phase).every(m => m.estado === 'finalizado');
+                if (done('TOP_16') && !current.some(m => m.phase === 'TOP_8')) PlayoffsService.generarTop8(tournamentId, categoryId);
+                current = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
+                if (done('TOP_8') && !current.some(m => m.phase === 'SEMIFINAL')) PlayoffsService.generarTop4(tournamentId, categoryId);
+                current = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId);
+                if (done('SEMIFINAL') && !current.some(m => m.phase === 'FINAL')) PlayoffsService.generarFinal(tournamentId, categoryId);
+            } catch (error) {
+                generationWarning = error?.message || 'No se pudo avanzar automáticamente la siguiente ronda.';
+            }
         }
     }
 
+    const catStatus = CompetitionEngine.getCategoryStatus(tournamentId, categoryId);
     const updatedMatches = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId)
         .filter(match => ORDERED_STAGE_PHASES.includes(match.phase));
 
-    // Estado de completitud de Sub-zonas Campeonato para habilitar el paso 2 en ZONAS_SUBZONAS
-    const champSubMatches = updatedMatches.filter(m => m.phase === 'ZONA_FINAL' && m.subZoneId && (m.subZoneTier || 'campeonato') === 'campeonato');
-    const champSubCompleted = champSubMatches.length > 0 && champSubMatches.every(m => m.estado === 'finalizado');
-
     let actionLabel = '';
-    let canAdvance = sourceProgress.ok;
+    let canAdvance = false;
+    let subtitleStatus = '';
 
     if (isSubZonesFormat) {
+        const sourceProgress = QualificationEngine.isSourceStageCompleted(tournamentId, categoryId, ['ZONAS']);
+        const champSubMatches = updatedMatches.filter(m => m.phase === 'ZONA_FINAL' && m.subZoneId && (m.subZoneTier || 'campeonato') === 'campeonato');
+        const champSubCompleted = champSubMatches.length > 0 && champSubMatches.every(m => m.estado === 'finalizado');
         if (!hasSubZones) {
             actionLabel = 'Generar 2.ª Fase (Sub-zonas)';
             canAdvance = sourceProgress.ok;
+            subtitleStatus = sourceProgress.ok ? 'Fase inicial completada · Listo para Sub-zonas' : sourceProgress.mensaje;
         } else if (!hasKnockout) {
             actionLabel = 'Generar Semifinales y Cruces de Puestos';
             canAdvance = champSubCompleted;
+            const pendingChamp = champSubMatches.filter(m => m.estado !== 'finalizado').length;
+            subtitleStatus = pendingChamp === 0
+                ? 'Zonas Campeonato finalizadas · Listo para generar Semifinales y Cruces'
+                : `2.ª Fase en juego · Faltan ${pendingChamp} partido${pendingChamp === 1 ? '' : 's'} en Zonas Campeonato`;
+        } else {
+            subtitleStatus = catStatus.completed ? 'Competencia finalizada' : 'Definiciones en juego';
         }
-    } else if (isFinalGroupOnly && !hasFinalGroup) {
-        actionLabel = 'Generar Zona Final';
-    } else if (!hasKnockout && !isFinalGroupOnly) {
-        actionLabel = config.formatId === 'ELIMINACION_DIRECTA' ? 'Generar cuadro' : 'Generar eliminatorias';
-    } else if (hasKnockout && !updatedMatches.some(m => m.phase === 'FINAL')) {
-        actionLabel = 'Generar siguiente ronda';
+    } else if (isCruces) {
+        const crucesState = CrucesEngine.getState(tournamentId, categoryId);
+        if (!crucesState.hasCrosses) {
+            actionLabel = 'Generar Cruces (1.º vs 4.º y 2.º vs 3.º)';
+            if (teams.length < 4) {
+                canAdvance = false;
+                subtitleStatus = `Se necesitan al menos 4 equipos en la tabla general (hay ${teams.length}).`;
+            } else {
+                canAdvance = crucesState.guaranteedCompleted;
+                subtitleStatus = crucesState.guaranteedCompleted
+                    ? 'Partidos garantizados finalizados · Listo para generar Cruces'
+                    : crucesState.guaranteedMessage;
+            }
+        } else if (!crucesState.hasFinal) {
+            actionLabel = 'Generar Final';
+            canAdvance = crucesState.crossesFinished;
+            const pendingCrosses = crucesState.crosses.filter(m => m.estado !== 'finalizado').length;
+            subtitleStatus = pendingCrosses === 0
+                ? 'Cruces finalizados · Listo para disputar la Final'
+                : `Cruces en juego · Falta${pendingCrosses === 1 ? '' : 'n'} ${pendingCrosses} cruce${pendingCrosses === 1 ? '' : 's'} por finalizar`;
+        } else {
+            subtitleStatus = crucesState.finalFinished ? 'Final completada · Sin tercer puesto' : 'Final generada (Ganador Cruce 1 vs Ganador Cruce 2) · Sin tercer puesto';
+        }
+    } else if (isTop16) {
+        const guaranteedCheck = Top16Engine.verifyGuaranteedStageCompleted(tournamentId, categoryId);
+        if (!hasKnockout) {
+            actionLabel = 'Generar Octavos de final (Top 16)';
+            if (teams.length < 16) {
+                canAdvance = false;
+                subtitleStatus = `Se necesitan al menos 16 equipos clasificados (actualmente hay ${teams.length}).`;
+            } else {
+                canAdvance = guaranteedCheck.ok;
+                subtitleStatus = guaranteedCheck.ok
+                    ? 'Partidos garantizados completados · 16 clasificados listos para Octavos'
+                    : guaranteedCheck.mensaje;
+            }
+        } else if (!updatedMatches.some(m => m.phase === 'FINAL')) {
+            actionLabel = 'Generar siguiente ronda';
+            canAdvance = true;
+            subtitleStatus = 'Cuadro Top 16 en disputa';
+        } else {
+            subtitleStatus = catStatus.completed ? 'Top 16 finalizado' : 'Cuadro Top 16 en disputa · Avance automático de ganadores';
+        }
+    } else {
+        // Águilas Doradas Modelo +68 (TODOS_CONTRA_TODOS con semifinales y 3.º puesto)
+        const sourceProgress = QualificationEngine.isSourceStageCompleted(tournamentId, categoryId, ['LIGA']);
+        if (!hasKnockout) {
+            actionLabel = 'Generar Semifinales y Final';
+            canAdvance = sourceProgress.ok;
+            subtitleStatus = sourceProgress.ok ? 'Zona única completada · Listo para Semifinales' : sourceProgress.mensaje;
+        } else {
+            subtitleStatus = catStatus.completed ? 'Competencia finalizada' : 'Semifinales y Final en disputa';
+        }
     }
 
     const semisFinished = updatedMatches.filter(m => m.phase === 'SEMIFINAL').length === 2
         && updatedMatches.filter(m => m.phase === 'SEMIFINAL').every(m => m.estado === 'finalizado');
-    const canGenerateThird = !isFinalGroupOnly && !isSubZonesFormat && semisFinished && !updatedMatches.some(m => m.phase === 'THIRD_PLACE');
-
-    let subtitleStatus = sourceProgress.ok ? 'Fase clasificatoria completada' : sourceProgress.mensaje;
-    if (isSubZonesFormat && hasSubZones && !hasKnockout) {
-        const pendingChamp = champSubMatches.filter(m => m.estado !== 'finalizado').length;
-        subtitleStatus = pendingChamp === 0
-            ? 'Zonas Campeonato finalizadas · Listo para generar Semifinales y Cruces'
-            : `2.ª Fase en juego · Faltan ${pendingChamp} partido${pendingChamp === 1 ? '' : 's'} en Zonas Campeonato`;
-    }
+    // IMPORTANTE: Cruces NO contempla partido por el tercer puesto.
+    const canGenerateThird = !isCruces && !isSubZonesFormat && semisFinished && !updatedMatches.some(m => m.phase === 'THIRD_PLACE');
 
     controls.innerHTML = `
         <div class="page-header" style="margin-bottom:0;">
             <div class="page-header-main">
                 <span class="page-eyebrow">FASES FINALES · ${escapeHtml(category.nombre.toUpperCase())}</span>
-                <h1>${isSubZonesFormat ? 'Sub-zonas y definiciones' : 'Cuadro final'}</h1>
+                <h1>${isSubZonesFormat ? 'Sub-zonas y definiciones' : (isCruces ? 'Cruces y Final' : 'Cuadro final')}</h1>
                 <p>${escapeHtml(formatLabelFor(config))} · ${escapeHtml(subtitleStatus)}</p>
             </div>
             <div class="page-header-actions">
@@ -176,29 +224,25 @@ export function initPlayoffsView() {
         ${generationWarning ? `<div class="planning-warning" role="alert" style="margin-top:16px;">${escapeHtml(generationWarning)}</div>` : ''}`;
 
     if (!updatedMatches.length) {
+        const emptyHelp = isSubZonesFormat
+            ? 'Completá los resultados de las zonas iniciales (e interzonales si los hubiera) y presioná "Generar 2.ª Fase (Sub-zonas)".'
+            : (isCruces
+                ? 'Completá los partidos garantizados para habilitar la generación de Cruce 1 (1.º vs 4.º) y Cruce 2 (2.º vs 3.º).'
+                : (isTop16
+                    ? 'Completá los partidos garantizados con al menos 16 equipos para generar los 8 octavos de final (1.º vs 16.º al 8.º vs 9.º).'
+                    : 'Completá la tabla general para generar Semifinales y Final.'));
         container.innerHTML = `
             <div class="empty-state">
-                <strong>Todavía no se generó la siguiente fase</strong>
-                <p>${isSubZonesFormat
-                    ? 'Completá los resultados de las zonas iniciales (e interzonales si los hubiera) y presioná "Generar 2.ª Fase (Sub-zonas)".'
-                    : (isFinalGroupOnly
-                        ? 'Cuando finalice la fase de zonas, presioná "Generar Zona Final" para armar los enfrentamientos entre clasificados.'
-                        : 'Completá la fase clasificatoria y presioná "Generar eliminatorias" para armar el cuadro.')}</p>
-            </div>`;
-    } else if (isFinalGroupOnly) {
-        const finalZoneMatches = updatedMatches.filter(m => m.phase === 'ZONA_FINAL');
-        container.innerHTML = `
-            <div class="bracket-cards-stack">
-                ${finalZoneMatches.map(m => renderBracketCard(m, teams, updatedMatches, false)).join('')}
+                <strong>Todavía no se generó la siguiente instancia</strong>
+                <p>${escapeHtml(emptyHelp)}</p>
             </div>`;
     } else {
         const sectionsOut = [];
 
-        // 1. Cuadro de llaves y cruces de puestos (Semifinales, 3°/4°, 5°/6°, 7°/8°, Gran Final)
         const earlyPhases = ['TOP_32', 'TOP_16', 'TOP_8'].filter(phase => updatedMatches.some(m => m.phase === phase));
         const semis = updatedMatches.filter(m => m.phase === 'SEMIFINAL');
-        const thirdOnly = updatedMatches.filter(m => m.phase === 'THIRD_PLACE' && (!m.placementRank || m.placementRank === 3));
-        const extraPlacements = updatedMatches
+        const thirdOnly = isCruces ? [] : updatedMatches.filter(m => m.phase === 'THIRD_PLACE' && (!m.placementRank || m.placementRank === 3));
+        const extraPlacements = isCruces ? [] : updatedMatches
             .filter(m => m.phase === 'THIRD_PLACE' && Number(m.placementRank) >= 5)
             .sort((a, b) => Number(a.placementRank) - Number(b.placementRank));
         const finals = updatedMatches.filter(m => m.phase === 'FINAL');
@@ -211,20 +255,21 @@ export function initPlayoffsView() {
                     <div class="bracket-col-block">
                         <h3 class="bracket-col-title">${escapeHtml(PHASE_LABELS[phase])}</h3>
                         <div class="bracket-cards-stack">
-                            ${items.map(m => renderBracketCard(m, teams, updatedMatches, false)).join('')}
+                            ${items.map(m => renderBracketCard(m, teams, updatedMatches, false, isCruces)).join('')}
                         </div>
                     </div>
                 </section>`);
         });
 
         if (semis.length || thirdOnly.length || extraPlacements.length) {
+            const semisHeading = isCruces ? 'CRUCES (1.º VS 4.º · 2.º VS 3.º)' : 'SEMIFINALES';
             columnsMarkup.push(`
-                <section class="bracket-col" aria-label="Semifinales y definición de puestos">
+                <section class="bracket-col" aria-label="${escapeHtml(semisHeading)}">
                     ${semis.length ? `
                         <div class="bracket-col-block">
-                            <h3 class="bracket-col-title">SEMIFINALES</h3>
+                            <h3 class="bracket-col-title">${escapeHtml(semisHeading)}</h3>
                             <div class="bracket-cards-stack">
-                                ${semis.map(m => renderBracketCard(m, teams, updatedMatches, false)).join('')}
+                                ${semis.map(m => renderBracketCard(m, teams, updatedMatches, false, isCruces)).join('')}
                             </div>
                         </div>
                     ` : ''}
@@ -232,7 +277,7 @@ export function initPlayoffsView() {
                         <div class="bracket-col-block">
                             <h3 class="bracket-col-title">TERCER PUESTO</h3>
                             <div class="bracket-cards-stack">
-                                ${thirdOnly.map(m => renderBracketCard(m, teams, updatedMatches, false)).join('')}
+                                ${thirdOnly.map(m => renderBracketCard(m, teams, updatedMatches, false, isCruces)).join('')}
                             </div>
                         </div>
                     ` : ''}
@@ -240,7 +285,7 @@ export function initPlayoffsView() {
                         <div class="bracket-col-block">
                             <h3 class="bracket-col-title">CRUCES 5.º AL 8.º PUESTO</h3>
                             <div class="bracket-cards-stack">
-                                ${extraPlacements.map(m => renderBracketCard(m, teams, updatedMatches, false)).join('')}
+                                ${extraPlacements.map(m => renderBracketCard(m, teams, updatedMatches, false, isCruces)).join('')}
                             </div>
                         </div>
                     ` : ''}
@@ -253,7 +298,7 @@ export function initPlayoffsView() {
                     <div class="bracket-col-block">
                         <h3 class="bracket-col-title is-final">FINAL</h3>
                         <div class="bracket-cards-stack">
-                            ${finals.map(m => renderBracketCard(m, teams, updatedMatches, true)).join('')}
+                            ${finals.map(m => renderBracketCard(m, teams, updatedMatches, true, isCruces)).join('')}
                         </div>
                     </div>
                 </section>`);
@@ -264,7 +309,6 @@ export function initPlayoffsView() {
             sectionsOut.push(`<div class="${boardClass}">${columnsMarkup.join('')}</div>`);
         }
 
-        // 2. Sub-zonas de 2.ª Fase (Campeonato Z1/Z2 y Estímulo / Triangulares Z3..Z6)
         const subZoneMatches = updatedMatches.filter(m => m.phase === 'ZONA_FINAL' && m.subZoneId);
         if (subZoneMatches.length) {
             const bySub = Map.groupBy(subZoneMatches, m => m.subZoneId);
@@ -282,7 +326,7 @@ export function initPlayoffsView() {
                             <span class="chip-pill ${isChamp ? 'chip-blue' : 'chip-green'}">${isChamp ? 'CAMPEONATO' : 'DEFINE POR TABLA'}</span>
                         </header>
                         <div class="bracket-cards-stack">
-                            ${list.map(m => renderBracketCard(m, teams, updatedMatches, false)).join('')}
+                            ${list.map(m => renderBracketCard(m, teams, updatedMatches, false, isCruces)).join('')}
                         </div>
                     </article>`;
             }).join('');
@@ -299,24 +343,24 @@ export function initPlayoffsView() {
 
     controls.querySelector('#btn-avanzar-etapa')?.addEventListener('click', () => {
         try {
-            if (isLegacyTop16 && !hasKnockout) {
-                PlayoffsService.generarTop16(tournamentId, categoryId);
-                showToast('Cuadro Top 16 generado.', { type: 'success' });
-            } else {
-                const hasCalendar = DataManager.getDaySchedules(tournamentId).length > 0;
-                const result = CompetitionEngine.advanceStage(tournamentId, categoryId, { schedule: false });
-                if (hasCalendar && result.created?.length) {
-                    try {
-                        CompetitionEngine.scheduleTournament(tournamentId);
-                    } catch {
-                        // Conserva los partidos creados para que el organizador ajuste horarios/canchas en Programación
-                        showToast('Fase generada. Asigná o revisá horarios en Programación.', { type: 'warning' });
-                        initPlayoffsView();
-                        return;
-                    }
+            const hasCalendar = DataManager.getDaySchedules(tournamentId).length > 0;
+            const result = CompetitionEngine.advanceStage(tournamentId, categoryId, { schedule: false });
+            if (hasCalendar && result.created?.length) {
+                try {
+                    CompetitionEngine.scheduleTournament(tournamentId);
+                } catch {
+                    showToast('Instancia generada. Asigná o revisá horarios en Programación.', { type: 'warning' });
+                    initPlayoffsView();
+                    return;
                 }
-                showToast(`Se generaron ${result.created?.length || 0} encuentros de ${result.stage === 'SUBZONAS' ? 'Segunda Fase' : 'Definiciones'}.`, { type: 'success' });
             }
+            const stageNames = {
+                SUBZONAS: 'Segunda Fase (Sub-zonas)',
+                CRUCES: 'Cruces (1.º vs 4.º y 2.º vs 3.º)',
+                FINAL: 'Final',
+                TOP_16: 'Cuadro Top 16'
+            };
+            showToast(`Se generaron ${result.created?.length || 0} encuentros de ${stageNames[result.stage] || 'Eliminatorias'}.`, { type: 'success' });
             initPlayoffsView();
         } catch (error) {
             showToast(error.message, { type: 'error' });
