@@ -14,6 +14,17 @@ const RATE_WINDOW_MS = 5 * 60 * 1000;      // 5 minutos
 const MAX_FAILED_ATTEMPTS = 5;
 const MIN_PASSWORD_LENGTH = 8;
 
+// Cuenta administrativa oficial preconfigurada (almacenada únicamente como hash scrypt con sal aleatoria).
+export const DEFAULT_ADMIN_PRESET = Object.freeze({
+    username: 'Jeremias',
+    credentials: Object.freeze({
+        algorithm: 'scrypt',
+        salt: 'ec16febf431f73c203c5fdf67fed2cf3',
+        hash: 'c40291807c53942a8a1f44a81f5ef196d672126828db5afa4cc66207ac621894c36c175306cc1434d71b0e8e7932e8d506f84ecf4835cbaebb2aab564580d3b2',
+        params: SCRYPT_PARAMS
+    })
+});
+
 const clean = value => String(value || '').trim();
 
 const atomicWriteJson = async (filePath, payload) => {
@@ -72,6 +83,7 @@ export class AdminAuthService {
         this.adminPath = resolve(this.privateDirectory, 'admin.json');
         this.envUsername = clean(options.envUsername ?? process.env.N3COM_ADMIN_USER);
         this.envPassword = String(options.envPassword ?? process.env.N3COM_ADMIN_PASSWORD ?? '');
+        this.presetAdmin = options.presetAdmin || null;
         this.sessions = new Map();
         this.failedAttempts = new Map();
     }
@@ -87,13 +99,28 @@ export class AdminAuthService {
         }
         // Si se proveen variables de entorno explícitas, sincroniza el hash scrypt sin guardar texto plano.
         if (this.envUsername && this.envPassword) {
+            const now = new Date().toISOString();
             data.admin = {
                 username: this.envUsername,
                 credentials: hashPassword(this.envPassword),
-                configuredAt: new Date().toISOString()
+                configuredAt: now
             };
-            data.lastUpdated = new Date().toISOString();
+            data.lastUpdated = now;
             await atomicWriteJson(this.adminPath, data);
+        } else if (this.presetAdmin?.username && this.presetAdmin?.credentials?.hash) {
+            const samePreset = data.admin?.username === this.presetAdmin.username
+                && data.admin?.credentials?.hash === this.presetAdmin.credentials.hash
+                && data.admin?.credentials?.salt === this.presetAdmin.credentials.salt;
+            if (!existsSync(this.adminPath) || !samePreset) {
+                const now = new Date().toISOString();
+                data.admin = {
+                    username: this.presetAdmin.username,
+                    credentials: structuredClone(this.presetAdmin.credentials),
+                    configuredAt: now
+                };
+                data.lastUpdated = now;
+                await atomicWriteJson(this.adminPath, data);
+            }
         } else if (!existsSync(this.adminPath)) {
             await atomicWriteJson(this.adminPath, data);
         }
