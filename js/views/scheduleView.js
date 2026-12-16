@@ -805,7 +805,13 @@ export const initScheduleView = () => {
     view.querySelector('#btn-open-a4-preview-top')?.addEventListener('click', () => openPrintModal('full'));
     view.querySelector('#print-fixture')?.addEventListener('click', () => openPrintModal('full'));
 
-    view.querySelector('#export-fixture-full').addEventListener('click', () => downloadFixturePdf(tournament, exportRows({}), 'completo', 'TODAS LAS JORNADAS DEL TORNEO', { onlyStartTime: onlyStartTime() }));
+    view.querySelector('#export-fixture-full').addEventListener('click', () => {
+        try {
+            downloadFixturePdf(tournament, exportRows({}), 'completo', 'TODAS LAS JORNADAS DEL TORNEO', { onlyStartTime: onlyStartTime() });
+        } catch (error) {
+            showToast(error.message, { type: 'error', duration: 6000 });
+        }
+    });
     view.querySelector('#export-fixture-spreadsheet').addEventListener('click', () => downloadFixtureSpreadsheet(tournament, exportRows({}), courts, { onlyStartTime: onlyStartTime() }));
     view.querySelector('#export-fixture-csv')?.addEventListener('click', () => downloadFixtureCsv(tournament, exportRows({}), 'completo'));
     view.querySelector('#export-fixture-category')?.addEventListener('click', () => {

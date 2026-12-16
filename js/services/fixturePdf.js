@@ -214,17 +214,47 @@ const COLOR_ZEBRA = '0.933333 0.94902 0.968627';
 const COLOR_GRID = '0.721569 0.768627 0.839216';
 const COLOR_BLACK = '0 0 0';
 
-// Anchos base idénticos al PDF de referencia ([36, 80, 80, 210, 380] = 786 pt)
-// con adaptación automática si una categoría, modalidad o partido necesita más espacio.
-const computeColumnWidths = (rows, totalWidth, fontSize) => {
-    const padCenter = 12;
-    const padLeft = 12;
-    const wNum = rows.length >= 100 ? 40 : 36;
+export const A4_LANDSCAPE_PT = Object.freeze({
+    width: 841.89,
+    height: 595.28
+});
 
-    let maxCat = measureTextWidth('Categoría', 10, true) + padCenter;
-    let maxMod = measureTextWidth('Modalidad', 10, true) + padCenter;
-    let maxStage = measureTextWidth('Etapa / Zona', 10, true) + padLeft;
-    let maxMatch = measureTextWidth('Partido', 10, true) + padLeft;
+export const MIN_LEGIBLE_COURT_FONT_PT = 5.5;
+
+const shortCourtDateLabel = isoDate => {
+    if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '';
+    const [year, month, day] = isoDate.split('-').map(Number);
+    const dt = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+    if (Number.isNaN(dt.getTime())) return isoDate;
+    const shortWeekday = WEEKDAYS_ES[dt.getUTCDay()].slice(0, 3);
+    return `${shortWeekday} ${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}`;
+};
+
+const fitSingleLineFontSize = (text, maxWidth, preferredSize, minSize, bold = false) => {
+    let size = preferredSize;
+    while (size > minSize && measureTextWidth(text, size, bold) > maxWidth) {
+        size = Math.max(minSize, Number((size - 0.25).toFixed(2)));
+    }
+    return size;
+};
+
+// Anchos proporcionales al tamaño de fuente y contenido real de la cancha,
+// maximizando el ancho útil de Etapa/Zona y Partido cuando aumenta la densidad.
+const computeColumnWidths = (rows, totalWidth, fontSize, headerFontSize = 10, cellPadX = 6, includeTime = false) => {
+    const scale = Math.min(1, Math.max(0.6, fontSize / 10));
+    const padCenter = Math.ceil(cellPadX * 2);
+    const padLeft = Math.ceil(cellPadX * 2);
+    const wNum = rows.length >= 100
+        ? Math.ceil(Math.max(30, 40 * scale))
+        : Math.ceil(Math.max(26, 36 * scale));
+    const wTime = includeTime
+        ? Math.ceil(Math.max(measureTextWidth('00:00', fontSize, false) + padCenter, measureTextWidth('Hora', headerFontSize, true) + padCenter))
+        : 0;
+
+    let maxCat = measureTextWidth('Categoría', headerFontSize, true) + padCenter;
+    let maxMod = measureTextWidth('Modalidad', headerFontSize, true) + padCenter;
+    let maxStage = measureTextWidth('Etapa / Zona', headerFontSize, true) + padLeft;
+    let maxMatch = measureTextWidth('Partido', headerFontSize, true) + padLeft;
 
     rows.forEach(r => {
         maxCat = Math.max(maxCat, measureTextWidth(r.catDisplay, fontSize, true) + padCenter);
@@ -233,22 +263,28 @@ const computeColumnWidths = (rows, totalWidth, fontSize) => {
         maxMatch = Math.max(maxMatch, measureTextWidth(r.matchDisplay, fontSize, false) + padLeft);
     });
 
-    const wCat = Math.min(120, Math.max(80, Math.ceil(maxCat)));
-    const wMod = Math.min(116, Math.max(80, Math.ceil(maxMod)));
-    const remaining = totalWidth - wNum - wCat - wMod;
+    const minCat = Math.round(52 + 28 * scale);
+    const minMod = Math.round(52 + 28 * scale);
+    const wCat = Math.min(120, Math.max(minCat, Math.ceil(maxCat)));
+    const wMod = Math.min(116, Math.max(minMod, Math.ceil(maxMod)));
+    const remaining = totalWidth - wNum - wTime - wCat - wMod;
 
-    // Base de referencia: Etapa/Zona = 210 pt, Partido = 380 pt (cuando remaining = 590 pt)
-    let wStage = Math.min(250, Math.max(210, Math.ceil(maxStage)));
+    const baseStageFloor = Math.round(130 + 80 * scale);
+    const baseStageCap = Math.round(190 + 60 * scale);
+    let wStage = Math.min(baseStageCap, Math.max(baseStageFloor, Math.ceil(maxStage)));
     if (maxMatch > remaining - wStage) {
-        const minStageNeeded = Math.max(145, Math.min(210, Math.ceil(maxStage)));
+        const minStageNeeded = Math.max(Math.round(115 + 30 * scale), Math.min(baseStageFloor, Math.ceil(maxStage)));
         wStage = Math.max(minStageNeeded, remaining - Math.ceil(maxMatch));
     }
+    wStage = Math.min(wStage, Math.floor(remaining * 0.44));
     const wMatch = remaining - wStage;
 
-    return [wNum, wCat, wMod, wStage, wMatch];
+    return includeTime
+        ? [wNum, wTime, wCat, wMod, wStage, wMatch]
+        : [wNum, wCat, wMod, wStage, wMatch];
 };
 
-const prepareCourtRowCells = row => {
+const prepareCourtRowCells = (row, { hasMultipleDates = false, onlyStartTime = false } = {}) => {
     const parsed = parseCategoryFields({
         nombre: row.categoryName,
         edad: row.categoryAge,
@@ -265,12 +301,18 @@ const prepareCourtRowCells = row => {
             stageDisplay = `${basePhase} · ${row.zoneName}`;
         }
     }
+    if (hasMultipleDates && row.fecha) {
+        const dayPrefix = shortCourtDateLabel(row.fecha);
+        if (dayPrefix) stageDisplay = `${dayPrefix} · ${stageDisplay}`;
+    }
+    const timeDisplay = onlyStartTime ? (row.horaInicio || '') : (row.hora || '—');
     const matchDisplay = `${row.teamA || 'Por definir'}  vs  ${row.teamB || 'Por definir'}`;
     return {
         ...row,
         catDisplay,
         modDisplay,
         stageDisplay,
+        timeDisplay,
         matchDisplay
     };
 };
@@ -304,75 +346,231 @@ const buildSubtitleText = (tournament, pageDate, rows) => {
     return [name, club, dateLabel].filter(Boolean).join(' · ');
 };
 
-const makeCourtPage = ({ tournament, courtName, date, rows, pageNumber, totalPages }) => {
-    // A4 Horizontal exacto (297 mm x 210 mm = 841.89 x 595.28 pt), márgenes laterales ~1 cm (27.94 pt)
-    const pageW = 841.89;
-    const tableWidth = 786;
-    const tableLeft = (pageW - tableWidth) / 2; // 27.945 pt
-    const tableRight = tableLeft + tableWidth;  // 813.945 pt
+const preferredInitialFontSize = count => {
+    if (count <= 4) return 12.0;
+    if (count <= 8) return 11.0;
+    if (count <= 12) return 10.2;
+    if (count <= 16) return 9.6;
+    if (count <= 22) return 9.0;
+    if (count <= 30) return 8.2;
+    return Math.max(MIN_LEGIBLE_COURT_FONT_PT, Number((250 / count).toFixed(2)));
+};
 
-    const titleX = 34;
-    const titleY = 541.28;
-    const subtitleY = 527.28;
-    const tableTop = 514.28;
-    const tableBottom = 61;
-    const totalTableHeight = tableTop - tableBottom; // 453.28 pt
-    const footerY = 16;
-    const cellPadLeft = 6;
+// Calcula la maquetación adaptativa completa de UNA CANCHA en UNA ÚNICA HOJA A4 horizontal.
+// Escala proporcionalmente márgenes, encabezados, tipografía, interlineado y separación entre filas.
+// Si una cantidad extraordinaria de partidos impide mantener la legibilidad física mínima, lanza un error explícito.
+export const computeCourtPageLayout = ({
+    tournament,
+    courtName,
+    date = '',
+    rows = [],
+    pageNumber = 1,
+    totalPages = 1,
+    options = {}
+}) => {
+    const pageW = A4_LANDSCAPE_PT.width;
+    const pageH = A4_LANDSCAPE_PT.height;
+    const includeTime = Boolean(options?.showTime);
+    const onlyStartTime = Boolean(options?.onlyStartTime);
 
-    const prepared = rows.map(prepareCourtRowCells);
-    const count = Math.max(1, prepared.length);
+    const distinctDates = [...new Set((rows || []).map(r => r.fecha).filter(Boolean))].sort();
+    const hasMultipleDates = distinctDates.length > 1;
+    const effectiveDate = !hasMultipleDates ? (date || distinctDates[0] || '') : '';
+    const prepared = (rows || []).map(r => prepareCourtRowCells(r, { hasMultipleDates, onlyStartTime }));
+    const count = prepared.length;
 
-    // Con 16+ partidos de 1 línea, la altura del encabezado es exactamente igual a la fila (como en el PDF de referencia).
-    // Si una cancha tiene pocos partidos (<16), se limita el encabezado a 25 pt para que las filas absorban la altura útil.
-    const headerHeight = Math.max(15.5, Math.min(25, totalTableHeight / (count + 1)));
-    const bodyTop = tableTop - headerHeight;
-    const availableBodyHeight = bodyTop - tableBottom;
+    // Interpolación suave de densidad: 0 para <=4 partidos (amplio y cómodo), 1 para >=40 partidos (máximo aprovechamiento).
+    const density = count <= 4 ? 0 : Math.min(1, (count - 4) / 36);
 
-    // Tamaño de texto en filas: 9.5 pt estándar (rango 9-10 pt; escala suavemente solo si hay gran densidad o saltos de línea)
-    let fontSize = count <= 14 ? 10 : (count <= 25 ? 9.5 : 9);
-    let colWidths = computeColumnWidths(prepared, tableWidth, fontSize);
-    let wrappedRows = [];
-    let weights = [];
+    const marginX = Number((28 - 10 * density).toFixed(2));         // 28 pt (~10 mm) -> 18 pt (~6.35 mm)
+    const marginTop = Number((28 - 13 * density).toFixed(2));       // 28 pt -> 15 pt
+    const marginBottom = Number((20 - 8 * density).toFixed(2));     // 20 pt -> 12 pt
+    const tableWidth = Number((pageW - marginX * 2).toFixed(2));
+    const tableLeft = marginX;
+    const tableRight = Number((tableLeft + tableWidth).toFixed(2));
 
-    for (let attempt = 0; attempt < 9; attempt += 1) {
-        colWidths = computeColumnWidths(prepared, tableWidth, fontSize);
-        wrappedRows = prepared.map((r, idx) => {
-            const c0 = [String(idx + 1)];
-            const c1 = wrapText(r.catDisplay, colWidths[1] - 8, fontSize, true);
-            const c2 = wrapText(r.modDisplay, colWidths[2] - 8, fontSize, false);
-            const c3 = wrapText(r.stageDisplay, colWidths[3] - cellPadLeft * 2, fontSize, false);
-            const c4 = wrapText(r.matchDisplay, colWidths[4] - cellPadLeft * 2, fontSize, false);
-            const maxLines = Math.max(c0.length, c1.length, c2.length, c3.length, c4.length);
-            return { cells: [c0, c1, c2, c3, c4], maxLines };
+    const headingTitle = courtName || 'Cancha 1';
+    const subtitleText = buildSubtitleText(tournament, effectiveDate, prepared);
+
+    const baseTitleSize = Number((21 - 6.5 * density).toFixed(2));
+    const baseSubtitleSize = Number((10.5 - 2.3 * density).toFixed(2));
+    const titleFontSize = fitSingleLineFontSize(headingTitle, tableWidth, baseTitleSize, 10, true);
+    const subtitleFontSize = fitSingleLineFontSize(subtitleText, tableWidth, baseSubtitleSize, 6.5, false);
+    const footerFontSize = Number((8.5 - 1.0 * density).toFixed(2));
+
+    const titleX = tableLeft;
+    const titleY = Number((pageH - marginTop - titleFontSize * 0.82).toFixed(2));
+    const subtitleGap = Number((5.5 - 2.5 * density).toFixed(2));
+    const subtitleY = Number((titleY - subtitleFontSize - subtitleGap).toFixed(2));
+    const tableGap = Number((10 - 5.5 * density).toFixed(2));
+    const tableTop = Number((subtitleY - tableGap).toFixed(2));
+
+    const footerY = marginBottom;
+    const footerGap = Number((10 - 4.5 * density).toFixed(2));
+    const minTableBottom = Number((footerY + footerFontSize + footerGap).toFixed(2));
+    const maxTableHeight = Number((tableTop - minTableBottom).toFixed(2));
+
+    const maxHeaderH = count <= 6 ? 30 : (count <= 14 ? 26 : 22);
+    const headerHeight = Number(Math.max(13.5, Math.min(maxHeaderH, maxTableHeight / (Math.max(1, count) + 1.2))).toFixed(2));
+    const bodyTop = Number((tableTop - headerHeight).toFixed(2));
+    const availableBodyHeight = Number((bodyTop - minTableBottom).toFixed(2));
+
+    const startFontSize = preferredInitialFontSize(Math.max(1, count));
+    let chosen = null;
+
+    for (let fs = startFontSize; fs >= MIN_LEGIBLE_COURT_FONT_PT - 0.001; fs = Number((fs - 0.25).toFixed(2))) {
+        const fontSize = Math.max(MIN_LEGIBLE_COURT_FONT_PT, Number(fs.toFixed(2)));
+        const headerFontSize = Number(Math.min(11, Math.max(7.0, Math.min(fontSize + 0.4, headerHeight * 0.56))).toFixed(2));
+        const cellPadX = Number(Math.max(3.5, Math.min(7.5, fontSize * 0.56)).toFixed(2));
+        const minCellPadY = Number(Math.max(1.2, Math.min(6.0, (fontSize - 4.3) * 0.62)).toFixed(2));
+        const lineHeightFactor = fontSize >= 10 ? 1.18 : (fontSize >= 8 ? 1.13 : 1.09);
+        const lineStep = fontSize * lineHeightFactor;
+
+        const colWidths = computeColumnWidths(prepared, tableWidth, fontSize, headerFontSize, cellPadX, includeTime);
+        const wrappedRows = prepared.map((r, idx) => {
+            const cells = includeTime
+                ? [
+                    [String(idx + 1)],
+                    [r.timeDisplay],
+                    wrapText(r.catDisplay, colWidths[2] - cellPadX * 2, fontSize, true),
+                    wrapText(r.modDisplay, colWidths[3] - cellPadX * 2, fontSize, false),
+                    wrapText(r.stageDisplay, colWidths[4] - cellPadX * 2, fontSize, false),
+                    wrapText(r.matchDisplay, colWidths[5] - cellPadX * 2, fontSize, false)
+                ]
+                : [
+                    [String(idx + 1)],
+                    wrapText(r.catDisplay, colWidths[1] - cellPadX * 2, fontSize, true),
+                    wrapText(r.modDisplay, colWidths[2] - cellPadX * 2, fontSize, false),
+                    wrapText(r.stageDisplay, colWidths[3] - cellPadX * 2, fontSize, false),
+                    wrapText(r.matchDisplay, colWidths[4] - cellPadX * 2, fontSize, false)
+                ];
+            const maxLines = Math.max(...cells.map(lines => lines.length));
+            const minNeededH = maxLines * lineStep + minCellPadY * 2;
+            return { row: r, cells, maxLines, minNeededH };
         });
-        weights = wrappedRows.length
-            ? wrappedRows.map(item => 1 + (item.maxLines - 1) * 0.72)
-            : [1];
-        const totalWeight = weights.reduce((acc, w) => acc + w, 0);
-        const unitHeight = availableBodyHeight / totalWeight;
-        const fitsAll = wrappedRows.every((item, idx) => {
-            const rowH = unitHeight * weights[idx];
-            const needed = item.maxLines * (fontSize * 1.15) + 2.8;
-            return needed <= rowH;
-        });
-        if (fitsAll || fontSize <= 6.0) break;
-        fontSize = Math.max(6.0, Number((fontSize - 0.5).toFixed(2)));
+
+        const totalMinNeeded = wrappedRows.reduce((sum, item) => sum + item.minNeededH, 0);
+        if (totalMinNeeded <= availableBodyHeight + 0.01) {
+            chosen = {
+                fontSize,
+                headerFontSize,
+                cellPadX,
+                minCellPadY,
+                lineHeightFactor,
+                lineStep,
+                colWidths,
+                wrappedRows,
+                totalMinNeeded
+            };
+            break;
+        }
+        if (fontSize <= MIN_LEGIBLE_COURT_FONT_PT) break;
     }
 
-    const colX = [tableLeft];
-    colWidths.forEach(w => colX.push(colX.at(-1) + w));
+    if (!chosen) {
+        const err = new Error(
+            `Limitación física de legibilidad: "${headingTitle}" tiene ${count} partidos asignados y no pueden incluirse en una única hoja A4 manteniendo un tamaño de texto legible (>= ${MIN_LEGIBLE_COURT_FONT_PT} pt). Reducí la carga de esa cancha o filtrá el fixture.`
+        );
+        err.code = 'PDF_COURT_LEGIBILITY_LIMIT';
+        err.courtName = headingTitle;
+        err.matchCount = count;
+        throw err;
+    }
 
-    const totalWeight = weights.reduce((acc, w) => acc + w, 0);
-    const rowHeights = weights.map(w => (availableBodyHeight * w) / totalWeight);
+    let rowHeights = [];
+    let tableBottom = minTableBottom;
+    if (count > 0) {
+        const slack = Math.max(0, availableBodyHeight - chosen.totalMinNeeded);
+        // Con muy pocos partidos (<=4) se da una altura generosa y equilibrada sin estirar filas a >98 pt;
+        // con 5+ partidos se aprovecha el 100% de la superficie útil de la hoja.
+        const maxExtraPerRow = count <= 2 ? 78 : (count <= 4 ? 72 : Number.POSITIVE_INFINITY);
+        const extraPerRow = Math.min(maxExtraPerRow, slack / count);
+        rowHeights = chosen.wrappedRows.map(item => Number((item.minNeededH + extraPerRow).toFixed(4)));
+        const drawnBodyHeight = rowHeights.reduce((sum, h) => sum + h, 0);
+        tableBottom = Number((bodyTop - drawnBodyHeight).toFixed(2));
+    }
+
+    const totalTableHeight = Number((tableTop - tableBottom).toFixed(2));
+    const colX = [tableLeft];
+    chosen.colWidths.forEach(w => colX.push(Number((colX.at(-1) + w).toFixed(2))));
+
+    return {
+        pageW,
+        pageH,
+        courtName: headingTitle,
+        subtitleText,
+        pageNumber,
+        totalPages,
+        includeTime,
+        marginX,
+        marginTop,
+        marginBottom,
+        tableWidth,
+        tableLeft,
+        tableRight,
+        tableTop,
+        tableBottom,
+        totalTableHeight,
+        headerHeight,
+        bodyTop,
+        availableBodyHeight,
+        titleX,
+        titleY,
+        titleFontSize,
+        subtitleY,
+        subtitleFontSize,
+        footerY,
+        footerFontSize,
+        fontSize: chosen.fontSize,
+        headerFontSize: chosen.headerFontSize,
+        cellPadX: chosen.cellPadX,
+        lineStep: chosen.lineStep,
+        colWidths: chosen.colWidths,
+        colX,
+        rowHeights,
+        wrappedRows: chosen.wrappedRows
+    };
+};
+
+const makeCourtPage = params => {
+    const layout = computeCourtPageLayout(params);
+    const {
+        courtName,
+        subtitleText,
+        pageNumber,
+        totalPages,
+        includeTime,
+        tableWidth,
+        tableLeft,
+        tableRight,
+        tableTop,
+        tableBottom,
+        totalTableHeight,
+        headerHeight,
+        bodyTop,
+        availableBodyHeight,
+        titleX,
+        titleY,
+        titleFontSize,
+        subtitleY,
+        subtitleFontSize,
+        footerY,
+        footerFontSize,
+        fontSize,
+        headerFontSize,
+        cellPadX,
+        lineStep,
+        colWidths,
+        colX,
+        rowHeights,
+        wrappedRows
+    } = layout;
 
     const commands = [];
 
-    // 1. Título "Cancha N" (20 pt, negrita, #1F3A5F) y subtítulo dinámico (10 pt, #666666)
-    const headingTitle = courtName || 'Cancha 1';
-    const subtitleText = buildSubtitleText(tournament, date, prepared);
-    commands.push(`${COLOR_NAVY} rg`, drawText(titleX, titleY, 20, headingTitle, true));
-    commands.push(`${COLOR_GRAY} rg`, drawText(titleX, subtitleY, 10, subtitleText, false));
+    // 1. Título de la cancha y subtítulo institucional adaptados dentro de márgenes
+    commands.push(`${COLOR_NAVY} rg`, drawText(titleX, titleY, titleFontSize, courtName, true));
+    commands.push(`${COLOR_GRAY} rg`, drawText(titleX, subtitleY, subtitleFontSize, subtitleText, false));
 
     // 2. Fondo del encabezado (#1F3A5F)
     commands.push(`${COLOR_NAVY} rg`, `${fmtNum(tableLeft)} ${fmtNum(bodyTop)} ${fmtNum(tableWidth)} ${fmtNum(headerHeight)} re f`);
@@ -386,29 +584,36 @@ const makeCourtPage = ({ tournament, courtName, date, rows, pageNumber, totalPag
         cursorY = yBottom;
     });
 
-    // 4. Texto del encabezado (10 pt blanco en negrita, centrado verticalmente)
-    const headerFontSize = Math.min(10, Math.max(8.5, headerHeight * 0.55));
+    // 4. Texto del encabezado (blanco en negrita, centrado verticalmente)
     const headerBaselineY = bodyTop + (headerHeight - headerFontSize * 0.8) / 2;
-    const headers = [
-        { label: 'Nº', align: 'center' },
-        { label: 'Categoría', align: 'center' },
-        { label: 'Modalidad', align: 'center' },
-        { label: 'Etapa / Zona', align: 'left' },
-        { label: 'Partido', align: 'left' }
-    ];
+    const headers = includeTime
+        ? [
+            { label: 'Nº', align: 'center' },
+            { label: 'Hora', align: 'center' },
+            { label: 'Categoría', align: 'center' },
+            { label: 'Modalidad', align: 'center' },
+            { label: 'Etapa / Zona', align: 'left' },
+            { label: 'Partido', align: 'left' }
+        ]
+        : [
+            { label: 'Nº', align: 'center' },
+            { label: 'Categoría', align: 'center' },
+            { label: 'Modalidad', align: 'center' },
+            { label: 'Etapa / Zona', align: 'left' },
+            { label: 'Partido', align: 'left' }
+        ];
     commands.push('1 1 1 rg');
     headers.forEach((h, cIdx) => {
         const w = colWidths[cIdx];
         const x = h.align === 'center'
             ? colX[cIdx] + (w - measureTextWidth(h.label, headerFontSize, true)) / 2
-            : colX[cIdx] + cellPadLeft;
+            : colX[cIdx] + cellPadX;
         commands.push(drawText(x, headerBaselineY, headerFontSize, h.label, true));
     });
 
     // 5. Texto de las filas (centrado vertical exacto en cada celda)
     const drawCellLines = (lines, cIdx, yTop, rowH, { align = 'left', bold = false, color = COLOR_BLACK } = {}) => {
         const visualCap = fontSize * 0.8;
-        const lineStep = fontSize * 1.15;
         const yBottom = yTop - rowH;
         const totalTextHeight = visualCap + (lines.length - 1) * lineStep;
         const firstBaseline = yBottom + (rowH + totalTextHeight) / 2 - visualCap;
@@ -418,7 +623,7 @@ const makeCourtPage = ({ tournament, courtName, date, rows, pageNumber, totalPag
             const y = firstBaseline - lineIdx * lineStep;
             const x = align === 'center'
                 ? colX[cIdx] + (colWidths[cIdx] - measureTextWidth(txt, fontSize, bold)) / 2
-                : colX[cIdx] + cellPadLeft;
+                : colX[cIdx] + cellPadX;
             commands.push(drawText(x, y, fontSize, txt, bold));
         });
     };
@@ -432,18 +637,25 @@ const makeCourtPage = ({ tournament, courtName, date, rows, pageNumber, totalPag
         let rowTop = bodyTop;
         wrappedRows.forEach((item, idx) => {
             const rowH = rowHeights[idx];
-            drawCellLines(item.cells[0], 0, rowTop, rowH, { align: 'center', bold: false, color: COLOR_BLACK });
-            drawCellLines(item.cells[1], 1, rowTop, rowH, { align: 'center', bold: true, color: COLOR_BLACK });
-            drawCellLines(item.cells[2], 2, rowTop, rowH, { align: 'center', bold: false, color: COLOR_BLACK });
-            drawCellLines(item.cells[3], 3, rowTop, rowH, { align: 'left', bold: false, color: COLOR_GRAY });
-            drawCellLines(item.cells[4], 4, rowTop, rowH, { align: 'left', bold: false, color: COLOR_BLACK });
+            if (includeTime) {
+                drawCellLines(item.cells[0], 0, rowTop, rowH, { align: 'center', bold: false, color: COLOR_BLACK });
+                drawCellLines(item.cells[1], 1, rowTop, rowH, { align: 'center', bold: false, color: COLOR_BLACK });
+                drawCellLines(item.cells[2], 2, rowTop, rowH, { align: 'center', bold: true, color: COLOR_BLACK });
+                drawCellLines(item.cells[3], 3, rowTop, rowH, { align: 'center', bold: false, color: COLOR_BLACK });
+                drawCellLines(item.cells[4], 4, rowTop, rowH, { align: 'left', bold: false, color: COLOR_GRAY });
+                drawCellLines(item.cells[5], 5, rowTop, rowH, { align: 'left', bold: false, color: COLOR_BLACK });
+            } else {
+                drawCellLines(item.cells[0], 0, rowTop, rowH, { align: 'center', bold: false, color: COLOR_BLACK });
+                drawCellLines(item.cells[1], 1, rowTop, rowH, { align: 'center', bold: true, color: COLOR_BLACK });
+                drawCellLines(item.cells[2], 2, rowTop, rowH, { align: 'center', bold: false, color: COLOR_BLACK });
+                drawCellLines(item.cells[3], 3, rowTop, rowH, { align: 'left', bold: false, color: COLOR_GRAY });
+                drawCellLines(item.cells[4], 4, rowTop, rowH, { align: 'left', bold: false, color: COLOR_BLACK });
+            }
             rowTop -= rowH;
         });
     }
 
-    // 6. Bordes dibujados sobre los fondos para máxima nitidez:
-    //    - Líneas internas #B8C4D6 de 0.3 pt
-    //    - Contorno exterior #1F3A5F de 0.8 pt
+    // 6. Bordes dibujados sobre los fondos para máxima nitidez
     commands.push('q', '1 J', '1 j', `${COLOR_GRID} RG`, '0.3 w');
     let lineY = bodyTop;
     commands.push(`${fmtNum(tableLeft)} ${fmtNum(lineY)} m ${fmtNum(tableRight)} ${fmtNum(lineY)} l S`);
@@ -457,10 +669,10 @@ const makeCourtPage = ({ tournament, courtName, date, rows, pageNumber, totalPag
     commands.push(`${COLOR_NAVY} RG`, '0.8 w');
     commands.push(`${fmtNum(tableLeft)} ${fmtNum(tableBottom)} ${fmtNum(tableWidth)} ${fmtNum(totalTableHeight)} re S`, 'Q');
 
-    // 7. Pie de página abajo a la derecha (gris #666666, 8 pt): "Página X de Y"
+    // 7. Pie de página abajo a la derecha dentro de márgenes: "Página X de Y"
     const footerText = `Página ${pageNumber} de ${totalPages}`;
-    const footerX = tableRight - measureTextWidth(footerText, 8, false);
-    commands.push(`${COLOR_GRAY} rg`, drawText(footerX, footerY, 8, footerText, false));
+    const footerX = tableRight - measureTextWidth(footerText, footerFontSize, false);
+    commands.push(`${COLOR_GRAY} rg`, drawText(footerX, footerY, footerFontSize, footerText, false));
 
     return commands.join('\n');
 };
@@ -516,26 +728,22 @@ export const fixtureRows = ({ matches, categories, teams, zones, phaseLabels, fi
     });
 };
 
-export const buildFixturePdf = (tournament, rows, _subtitle = '', _options = {}) => {
-    // Se conserva intacto el orden de partidos provisto por el sistema (fixtureCompare),
-    // manteniendo las categorías mezcladas dentro de cada cancha y generando una página
-    // completa por cancha (por jornada cuando hay múltiples fechas en el conjunto exportado).
+export const buildFixturePdf = (tournament, rows, _subtitle = '', options = {}) => {
+    // Regla estricta: UNA CANCHA = UNA HOJA DEL PDF.
+    // Conserva el orden original de programación (fixtureCompare) dentro de cada cancha
+    // y genera exactamente una página por cancha con todos sus partidos asignados.
     const sortedRows = [...(rows || [])].sort(fixtureCompare);
     const courts = [...new Set(sortedRows.map(row => row.cancha || 'Cancha 1'))]
         .sort((left, right) => left.localeCompare(right, 'es', { numeric: true }));
 
-    const pages = [];
-    courts.forEach(courtName => {
+    const pages = courts.map(courtName => {
         const courtRows = sortedRows.filter(row => (row.cancha || 'Cancha 1') === courtName);
-        const distinctDates = [...new Set(courtRows.map(row => row.fecha || ''))].sort((left, right) => left.localeCompare(right));
-        if (distinctDates.length <= 1) {
-            pages.push({ courtName, date: distinctDates[0] || '', rows: courtRows });
-        } else {
-            distinctDates.forEach(date => {
-                const dateRows = courtRows.filter(row => (row.fecha || '') === date);
-                if (dateRows.length) pages.push({ courtName, date, rows: dateRows });
-            });
-        }
+        const distinctDates = [...new Set(courtRows.map(row => row.fecha || '').filter(Boolean))].sort();
+        return {
+            courtName,
+            date: distinctDates.length === 1 ? distinctDates[0] : '',
+            rows: courtRows
+        };
     });
     if (!pages.length) pages.push({ courtName: 'Cancha 1', date: '', rows: [] });
 
@@ -554,10 +762,11 @@ export const buildFixturePdf = (tournament, rows, _subtitle = '', _options = {})
             date: page.date,
             rows: page.rows,
             pageNumber: index + 1,
-            totalPages: pages.length
+            totalPages: pages.length,
+            options
         });
         const contentId = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-        pageIds.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 841.89 595.28] /Resources << /Font << /F1 ${fontId} 0 R /F2 ${boldId} 0 R >> >> /Contents ${contentId} 0 R >>`));
+        pageIds.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${A4_LANDSCAPE_PT.width} ${A4_LANDSCAPE_PT.height}] /Resources << /Font << /F1 ${fontId} 0 R /F2 ${boldId} 0 R >> >> /Contents ${contentId} 0 R >>`));
     });
 
     objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;

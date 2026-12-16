@@ -239,7 +239,11 @@ const initExportsView = () => {
         PrintService.openFixturePrintPreviewModal(tournamentId, { mode: 'full', phaseLabels: PHASE_LABELS });
     });
     view.querySelector('#exp-fixture-pdf')?.addEventListener('click', () => {
-        downloadFixturePdf(tournament, buildOfficialFixtureRows(), 'completo', 'TODAS LAS JORNADAS DEL TORNEO', {});
+        try {
+            downloadFixturePdf(tournament, buildOfficialFixtureRows(), 'completo', 'TODAS LAS JORNADAS DEL TORNEO', {});
+        } catch (error) {
+            showToast(error.message, { type: 'error', duration: 6000 });
+        }
     });
     view.querySelector('#exp-fixture-xlsx')?.addEventListener('click', () => {
         const courts = DataManager.getTournamentCourts(tournamentId);

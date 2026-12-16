@@ -8,7 +8,7 @@ N3com genera todos sus documentos de forma local y sin conexión, reflejando sie
 
 | Documento | Botón / Origen | Contenido |
 | :--- | :--- | :--- |
-| **PDF General del Torneo** | `Exportar fixture completo` | Todas las jornadas y canchas del torneo, separadas por página de cancha/jornada para impresión de mesa. |
+| **PDF General del Torneo** | `Exportar fixture completo` | Todas las canchas del torneo bajo la regla estricta **UNA CANCHA = UNA HOJA DEL PDF**, ajustando proporcionalmente tipografía, márgenes y espaciado según la carga de cada cancha. |
 | **PDF por Categoría** | `PDF de la categoría filtrada` | Exclusivamente los partidos de la categoría seleccionada. |
 | **PDF por Jornada** | `PDF del día filtrado` | Exclusivamente los partidos del día seleccionado en el filtro. |
 | **PDF por Cancha** | `PDF de la cancha filtrada` | Exclusivamente los partidos asignados a la cancha elegida. |

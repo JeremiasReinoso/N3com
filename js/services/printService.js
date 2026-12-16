@@ -6,7 +6,7 @@
 import { escapeHtml } from '../core/escapeHtml.js';
 import { DataManager } from '../data/dataManager.js';
 import { LogisticsService, fixtureCompare } from './logistics.js';
-import { fixtureRows, pdfPrimitives } from './fixturePdf.js';
+import { A4_LANDSCAPE_PT, MIN_LEGIBLE_COURT_FONT_PT, fixtureRows, pdfPrimitives } from './fixturePdf.js';
 import { openModal, showToast } from '../ui/feedback.js';
 
 const {
@@ -40,6 +40,188 @@ const stageOrZoneLabel = row => {
         return base === 'Fase de zonas' ? row.zoneName : `${base} · ${row.zoneName}`;
     }
     return `${base} · ${row.zoneName}`;
+};
+
+const scaleProportionalWidths = (baseWidths, targetTotal) => {
+    const baseSum = baseWidths.reduce((s, w) => s + w, 0);
+    const scaled = baseWidths.map(w => Math.floor((w * targetTotal) / baseSum));
+    const diff = Math.round(targetTotal - scaled.reduce((s, w) => s + w, 0));
+    scaled[scaled.length - 1] += diff;
+    return scaled;
+};
+
+const fitHeaderTextSize = (text, maxWidth, preferredSize, minSize, bold = false) => {
+    let size = preferredSize;
+    while (size > minSize && measureTextWidth(text, size, bold) > maxWidth) {
+        size = Math.max(minSize, Number((size - 0.25).toFixed(2)));
+    }
+    return size;
+};
+
+const preferredCourtSheetFontSize = count => {
+    if (count <= 4) return 11.2;
+    if (count <= 8) return 10.4;
+    if (count <= 12) return 9.7;
+    if (count <= 16) return 9.2;
+    if (count <= 22) return 8.7;
+    if (count <= 30) return 7.9;
+    return Math.max(MIN_LEGIBLE_COURT_FONT_PT, Number((238 / count).toFixed(2)));
+};
+
+// Construye una única página A4 horizontal adaptativa para una cancha (UNA CANCHA = UNA HOJA).
+const buildAdaptiveSingleCourtPage = ({ tournament, section, showTime }) => {
+    const pageW = A4_LANDSCAPE_PT.width;
+    const pageH = A4_LANDSCAPE_PT.height;
+    const count = section.rows.length;
+    const density = count <= 4 ? 0 : Math.min(1, (count - 4) / 36);
+
+    const marginX = Number((28 - 10 * density).toFixed(2));
+    const marginTop = Number((26 - 11 * density).toFixed(2));
+    const marginBottom = Number((20 - 8 * density).toFixed(2));
+    const tableWidth = Number((pageW - marginX * 2).toFixed(2));
+    const tableLeft = marginX;
+    const tableRight = Number((tableLeft + tableWidth).toFixed(2));
+
+    const tournamentName = tournament?.nombre || 'Torneo de Newcom';
+    const organization = tournament?.organizacion || tournament?.branding?.brandName || '';
+    const orgLine = [tournamentName.toUpperCase(), organization].filter(Boolean).join('  ·  ');
+
+    const badgeFontSize = Number((9 - 1.2 * density).toFixed(2));
+    const badgeW = section.badge ? measureTextWidth(section.badge, badgeFontSize, true) + 18 : 0;
+    const maxTitleW = Math.max(240, tableWidth - (badgeW ? badgeW + 12 : 0));
+
+    const orgFontSize = fitHeaderTextSize(orgLine, maxTitleW, Number((9 - 1.5 * density).toFixed(2)), 6.5, true);
+    const titleFontSize = fitHeaderTextSize(section.title, maxTitleW, Number((18 - 4.5 * density).toFixed(2)), 10, true);
+    const subLine = `${section.dateLabel}  ·  ${count} encuentro${count === 1 ? '' : 's'} en esta hoja`;
+    const subFontSize = fitHeaderTextSize(subLine, tableWidth, Number((10 - 2.0 * density).toFixed(2)), 6.8, false);
+    const footerFontSize = Number((8.2 - 0.8 * density).toFixed(2));
+
+    const orgY = Number((pageH - marginTop - orgFontSize * 0.8).toFixed(2));
+    const titleY = Number((orgY - titleFontSize - (4.5 - 2.0 * density)).toFixed(2));
+    const subY = Number((titleY - subFontSize - (4.5 - 2.0 * density)).toFixed(2));
+    const tableTop = Number((subY - (9.0 - 4.5 * density)).toFixed(2));
+
+    const footerY = marginBottom;
+    const minTableBottom = Number((footerY + footerFontSize + (10 - 4.5 * density)).toFixed(2));
+    const maxTableHeight = Number((tableTop - minTableBottom).toFixed(2));
+
+    const maxHeaderH = count <= 6 ? 27 : (count <= 14 ? 24 : 20);
+    const headerH = Number(Math.max(13.5, Math.min(maxHeaderH, maxTableHeight / (Math.max(1, count) + 1.2))).toFixed(2));
+    const bodyTop = Number((tableTop - headerH).toFixed(2));
+    const availableBodyHeight = Number((bodyTop - minTableBottom).toFixed(2));
+
+    const baseWeights = showTime
+        ? [34, 72, 46, 68, 74, 136, 178, 178]
+        : [36, 80, 74, 80, 146, 185, 185];
+    const colWidths = scaleProportionalWidths(baseWeights, tableWidth);
+
+    const startFs = preferredCourtSheetFontSize(Math.max(1, count));
+    let chosen = null;
+
+    for (let fs = startFs; fs >= MIN_LEGIBLE_COURT_FONT_PT - 0.001; fs = Number((fs - 0.25).toFixed(2))) {
+        const fontSize = Math.max(MIN_LEGIBLE_COURT_FONT_PT, Number(fs.toFixed(2)));
+        const headerFontSize = Number(Math.min(10, Math.max(6.8, Math.min(fontSize + 0.2, headerH * 0.56))).toFixed(2));
+        const cellPadX = Number(Math.max(3.2, Math.min(6.0, fontSize * 0.52)).toFixed(2));
+        const minCellPadY = Number(Math.max(1.2, Math.min(5.5, (fontSize - 4.3) * 0.6)).toFixed(2));
+        const lineStep = fontSize * (fontSize >= 9.5 ? 1.16 : (fontSize >= 7.8 ? 1.12 : 1.08));
+
+        const preparedRows = section.rows.map((row, localIdx) => {
+            const displayOrder = localIdx + 1;
+            const padW = cellPadX * 2;
+            const cells = showTime
+                ? [
+                    [String(displayOrder)],
+                    wrapText(row.dayShort, colWidths[1] - padW, fontSize, false),
+                    [row.timeText],
+                    wrapText(row.courtText, colWidths[3] - padW, fontSize, true),
+                    wrapText(row.categoryFull, colWidths[4] - padW, fontSize, true),
+                    wrapText(row.stageText, colWidths[5] - padW, fontSize, false),
+                    wrapText(row.teamA, colWidths[6] - padW - 2, fontSize, true),
+                    wrapText(row.teamB, colWidths[7] - padW - 2, fontSize, true)
+                ]
+                : [
+                    [String(displayOrder)],
+                    wrapText(row.dayShort, colWidths[1] - padW, fontSize, false),
+                    wrapText(row.courtText, colWidths[2] - padW, fontSize, true),
+                    wrapText(row.categoryFull, colWidths[3] - padW, fontSize, true),
+                    wrapText(row.stageText, colWidths[4] - padW, fontSize, false),
+                    wrapText(row.teamA, colWidths[5] - padW - 2, fontSize, true),
+                    wrapText(row.teamB, colWidths[6] - padW - 2, fontSize, true)
+                ];
+            const maxLines = Math.max(...cells.map(c => c.length));
+            const minNeededH = maxLines * lineStep + minCellPadY * 2;
+            return { ...row, displayOrder, wrappedCells: cells, maxLines, minNeededH };
+        });
+
+        const totalMinNeeded = preparedRows.reduce((sum, r) => sum + r.minNeededH, 0);
+        if (totalMinNeeded <= availableBodyHeight + 0.01) {
+            chosen = {
+                fontSize,
+                headerFontSize,
+                cellPadX,
+                minCellPadY,
+                lineStep,
+                preparedRows,
+                totalMinNeeded
+            };
+            break;
+        }
+        if (fontSize <= MIN_LEGIBLE_COURT_FONT_PT) break;
+    }
+
+    if (!chosen) {
+        const courtTitle = section.courtName || section.title;
+        const err = new Error(
+            `Limitación física de legibilidad: "${courtTitle}" tiene ${count} partidos asignados y no pueden incluirse en una única hoja A4 manteniendo un tamaño de texto legible (>= ${MIN_LEGIBLE_COURT_FONT_PT} pt). Reducí la carga de esa cancha o filtrá el fixture.`
+        );
+        err.code = 'PDF_COURT_LEGIBILITY_LIMIT';
+        err.courtName = courtTitle;
+        err.matchCount = count;
+        throw err;
+    }
+
+    const slack = count > 0 ? Math.max(0, availableBodyHeight - chosen.totalMinNeeded) : 0;
+    const maxExtraPerRow = count <= 2 ? 72 : (count <= 4 ? 66 : Number.POSITIVE_INFINITY);
+    const extraPerRow = count > 0 ? Math.min(maxExtraPerRow, slack / count) : 0;
+    const finalRows = chosen.preparedRows.map(r => ({
+        ...r,
+        rowHeight: Number((r.minNeededH + extraPerRow).toFixed(4))
+    }));
+
+    return {
+        ...section,
+        rows: finalRows,
+        showTime,
+        colWidths,
+        isSinglePageCourt: true,
+        layout: {
+            pageW,
+            pageH,
+            marginX,
+            marginTop,
+            marginBottom,
+            tableWidth,
+            tableLeft,
+            tableRight,
+            orgY,
+            orgFontSize,
+            titleY,
+            titleFontSize,
+            subY,
+            subFontSize,
+            badgeFontSize,
+            tableTop,
+            headerH,
+            headerFontSize: chosen.headerFontSize,
+            bodyTop,
+            footerY,
+            footerFontSize,
+            fontSize: chosen.fontSize,
+            cellPadX: chosen.cellPadX,
+            cellPadY: Number((chosen.minCellPadY + extraPerRow / 2).toFixed(2)),
+            lineStep: chosen.lineStep
+        }
+    };
 };
 
 // Construye secciones y páginas A4 reales garantizando que ningún partido quede cortado entre páginas.
@@ -95,9 +277,25 @@ export const buildPrintablePages = (tournament, rawRows = [], options = {}) => {
     };
 
     if (mode === 'court') {
+        // Regla estricta: UNA CANCHA = UNA HOJA DEL PDF.
+        // Incluye todos los partidos de cada cancha en una sola página respetando su orden de programación.
         const courts = [...new Set(filtered.map(r => r.courtText))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
         courts.forEach(cName => {
-            pushGroupedByDay(`Planilla de ${cName}`, cName.toUpperCase(), filtered.filter(r => r.courtText === cName));
+            const courtSubset = filtered.filter(r => r.courtText === cName);
+            const dates = [...new Set(courtSubset.map(r => r.fecha || '').filter(Boolean))].sort();
+            const dateLabel = dates.length === 1
+                ? formatJornadaDate(dates[0])
+                : (dates.length > 1
+                    ? `${formatJornadaDate(dates[0])} al ${formatJornadaDate(dates.at(-1))}`
+                    : 'Todas las jornadas');
+            sections.push({
+                title: `Planilla de ${cName}`,
+                badge: cName.toUpperCase(),
+                dateLabel,
+                courtName: cName,
+                isSinglePageCourt: true,
+                rows: courtSubset
+            });
         });
     } else if (mode === 'category') {
         const cats = [...new Set(filtered.map(r => r.categoryName))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
@@ -128,14 +326,17 @@ export const buildPrintablePages = (tournament, rawRows = [], options = {}) => {
 
     if (!sections.length) {
         sections.push({
-            title: 'Programación del Torneo',
-            badge: 'SIN PARTIDOS',
+            title: mode === 'court' ? `Planilla de ${filterValue || 'Cancha 1'}` : 'Programación del Torneo',
+            badge: mode === 'court' ? String(filterValue || 'CANCHA 1').toUpperCase() : 'SIN PARTIDOS',
             dateLabel: 'No hay encuentros para la selección actual',
+            courtName: mode === 'court' ? (filterValue || 'Cancha 1') : '',
+            isSinglePageCourt: mode === 'court',
             rows: []
         });
     }
 
-    // Pagina cada sección en hojas A4 horizontales (capacidad cómoda: 15-17 filas según saltos de línea)
+    // En modo 'court': cada cancha genera exactamente UNA página adaptativa (sin saltos automáticos por cantidad).
+    // En los demás modos ('full', 'day', 'category', 'zone'): pagina en hojas A4 horizontales sin cortar filas.
     const fontSize = 9.2;
     const lineStep = fontSize * 1.18;
     const maxBodyHeightPt = 418; // A4 horizontal con encabezado institucional y pie de página
@@ -145,6 +346,10 @@ export const buildPrintablePages = (tournament, rawRows = [], options = {}) => {
 
     const pages = [];
     sections.forEach(section => {
+        if (section.isSinglePageCourt) {
+            pages.push(buildAdaptiveSingleCourtPage({ tournament, section, showTime }));
+            return;
+        }
         if (!section.rows.length) {
             pages.push({ ...section, rows: [], showTime, colWidths });
             return;
@@ -201,33 +406,46 @@ export const buildPrintablePages = (tournament, rawRows = [], options = {}) => {
 };
 
 const renderPdfPageStream = page => {
-    const pageW = 841.89;
-    const tableWidth = 786;
-    const tableLeft = (pageW - tableWidth) / 2;
-    const tableRight = tableLeft + tableWidth;
-    const headerTop = 556;
-    const tableTop = 496;
-    const headerH = 24;
-    const bodyTop = tableTop - headerH;
-    const footerY = 20;
-    const fontSize = 9.2;
-    const cellPad = 5;
+    const L = page.layout;
+    const pageW = L?.pageW ?? 841.89;
+    const tableWidth = L?.tableWidth ?? 786;
+    const tableLeft = L?.tableLeft ?? ((pageW - tableWidth) / 2);
+    const tableRight = L?.tableRight ?? (tableLeft + tableWidth);
+    const orgY = L?.orgY ?? 556;
+    const orgFontSize = L?.orgFontSize ?? 9;
+    const titleY = L?.titleY ?? 536;
+    const titleFontSize = L?.titleFontSize ?? 17;
+    const subY = L?.subY ?? 520;
+    const subFontSize = L?.subFontSize ?? 10;
+    const badgeFontSize = L?.badgeFontSize ?? 9;
+    const tableTop = L?.tableTop ?? 496;
+    const headerH = L?.headerH ?? 24;
+    const headerFontSize = L?.headerFontSize ?? 9.2;
+    const bodyTop = L?.bodyTop ?? (tableTop - headerH);
+    const footerY = L?.footerY ?? 20;
+    const footerFontSize = L?.footerFontSize ?? 8;
+    const fontSize = L?.fontSize ?? 9.2;
+    const lineStep = L?.lineStep ?? (fontSize * 1.18);
+    const cellPad = L?.cellPadX ?? 5;
 
     const commands = [];
 
     // Encabezado institucional A4
     const orgLine = [page.tournamentName.toUpperCase(), page.organization].filter(Boolean).join('  ·  ');
-    commands.push(`${COLOR_GRAY} rg`, drawText(tableLeft, headerTop, 9, orgLine, true));
-    commands.push(`${COLOR_NAVY} rg`, drawText(tableLeft, headerTop - 20, 17, page.title, true));
-    commands.push(`${COLOR_GRAY} rg`, drawText(tableLeft, headerTop - 36, 10, `${page.dateLabel}  ·  ${page.rows.length} encuentro${page.rows.length === 1 ? '' : 's'} en esta hoja`, false));
+    commands.push(`${COLOR_GRAY} rg`, drawText(tableLeft, orgY, orgFontSize, orgLine, true));
+    commands.push(`${COLOR_NAVY} rg`, drawText(tableLeft, titleY, titleFontSize, page.title, true));
+    commands.push(`${COLOR_GRAY} rg`, drawText(tableLeft, subY, subFontSize, `${page.dateLabel}  ·  ${page.rows.length} encuentro${page.rows.length === 1 ? '' : 's'} en esta hoja`, false));
 
     // Badge derecho superior
     if (page.badge) {
-        const badgeW = measureTextWidth(page.badge, 9, true) + 18;
+        const badgeH = Math.max(16, Math.round(badgeFontSize * 2.1));
+        const badgeW = measureTextWidth(page.badge, badgeFontSize, true) + 18;
         const badgeX = tableRight - badgeW;
-        commands.push(`${COLOR_ZEBRA} rg`, `${fmtNum(badgeX)} ${fmtNum(headerTop - 24)} ${fmtNum(badgeW)} 20 re f`);
-        commands.push(`${COLOR_NAVY} RG`, '0.6 w', `${fmtNum(badgeX)} ${fmtNum(headerTop - 24)} ${fmtNum(badgeW)} 20 re S`);
-        commands.push(`${COLOR_NAVY} rg`, drawText(badgeX + 9, headerTop - 17, 9, page.badge, true));
+        const badgeY = titleY - 4;
+        commands.push(`${COLOR_ZEBRA} rg`, `${fmtNum(badgeX)} ${fmtNum(badgeY)} ${fmtNum(badgeW)} ${fmtNum(badgeH)} re f`);
+        commands.push(`${COLOR_NAVY} RG`, '0.6 w', `${fmtNum(badgeX)} ${fmtNum(badgeY)} ${fmtNum(badgeW)} ${fmtNum(badgeH)} re S`);
+        const badgeTextY = badgeY + (badgeH - badgeFontSize * 0.78) / 2;
+        commands.push(`${COLOR_NAVY} rg`, drawText(badgeX + 9, badgeTextY, badgeFontSize, page.badge, true));
     }
 
     // Encabezado de tabla
@@ -257,12 +475,13 @@ const renderPdfPageStream = page => {
 
     commands.push(`${COLOR_NAVY} rg`, `${fmtNum(tableLeft)} ${fmtNum(bodyTop)} ${fmtNum(tableWidth)} ${fmtNum(headerH)} re f`);
     commands.push('1 1 1 rg');
+    const headerBaselineY = bodyTop + (headerH - headerFontSize * 0.78) / 2;
     headers.forEach((h, idx) => {
         const w = page.colWidths[idx];
         const x = h.align === 'center'
-            ? colX[idx] + (w - measureTextWidth(h.label, 9.2, true)) / 2
+            ? colX[idx] + (w - measureTextWidth(h.label, headerFontSize, true)) / 2
             : colX[idx] + cellPad;
-        commands.push(drawText(x, bodyTop + 8, 9.2, h.label, true));
+        commands.push(drawText(x, headerBaselineY, headerFontSize, h.label, true));
     });
 
     let cursorY = bodyTop;
@@ -286,7 +505,6 @@ const renderPdfPageStream = page => {
                     : (cIdx === 0 || cIdx === 2 || cIdx === 3 || cIdx === 5 || cIdx === 6);
                 const isMuted = page.showTime ? (cIdx === 1 || cIdx === 5) : (cIdx === 1 || cIdx === 4);
                 const align = headers[cIdx].align;
-                const lineStep = fontSize * 1.18;
                 const visualCap = fontSize * 0.78;
                 const totalTextH = visualCap + (lines.length - 1) * lineStep;
                 const firstBaseline = yBottom + (rowH + totalTextH) / 2 - visualCap;
@@ -325,8 +543,8 @@ const renderPdfPageStream = page => {
     // Pie de página A4
     const leftFooter = `N3com Torneos · Planilla oficial A4`;
     const rightFooter = `Página ${page.pageNumber} de ${page.totalPages}`;
-    commands.push(`${COLOR_GRAY} rg`, drawText(tableLeft, footerY, 8, leftFooter, false));
-    commands.push(`${COLOR_GRAY} rg`, drawText(tableRight - measureTextWidth(rightFooter, 8, false), footerY, 8, rightFooter, false));
+    commands.push(`${COLOR_GRAY} rg`, drawText(tableLeft, footerY, footerFontSize, leftFooter, false));
+    commands.push(`${COLOR_GRAY} rg`, drawText(tableRight - measureTextWidth(rightFooter, footerFontSize, false), footerY, footerFontSize, rightFooter, false));
 
     return commands.join('\n');
 };
@@ -376,8 +594,14 @@ export const downloadScheduleSheetPdf = (tournament, rawRows = [], options = {})
 };
 
 // Renderiza las hojas A4 en HTML para la Vista Previa interactiva y para la impresión A4 nativa sin cortes.
-export const renderA4SheetsHtml = pages => pages.map(page => `
-    <article class="a4-preview-sheet">
+export const renderA4SheetsHtml = pages => pages.map(page => {
+    const L = page.layout;
+    const sheetClass = page.isSinglePageCourt ? 'a4-preview-sheet is-court-single-sheet' : 'a4-preview-sheet';
+    const sheetStyle = L
+        ? ` style="--a4-table-fs:${fmtNum(L.fontSize)}pt;--a4-th-fs:${fmtNum(L.headerFontSize)}pt;--a4-pad-y:${fmtNum(Math.min(10, Math.max(1.2, L.cellPadY * 0.72)))}pt;--a4-pad-x:${fmtNum(L.cellPadX)}pt;--a4-title-fs:${fmtNum(L.titleFontSize)}pt;--a4-sub-fs:${fmtNum(L.subFontSize)}pt;"`
+        : '';
+    return `
+    <article class="${sheetClass}"${sheetStyle}>
         <header class="a4-sheet-header">
             <div>
                 <span class="a4-sheet-org">${escapeHtml([page.tournamentName, page.organization].filter(Boolean).join(' · '))}</span>
@@ -417,7 +641,8 @@ export const renderA4SheetsHtml = pages => pages.map(page => `
             <span>N3com Torneos · Planilla oficial A4</span>
             <span>Página ${page.pageNumber} de ${page.totalPages}</span>
         </footer>
-    </article>`).join('');
+    </article>`;
+}).join('');
 
 // Imprime directamente en A4 montando un contenedor dedicado temporal de impresión sobre el documento actual
 // (100% compatible con CSP script-src 'self' y Electron, sin scripts inline ni popups bloqueados).
@@ -563,14 +788,26 @@ export const openFixturePrintPreviewModal = (tournamentId, initialOptions = {}) 
             };
 
             let currentPages = [];
+            const printBtn = dialog.querySelector('#pp-btn-print');
+            const pdfBtn = dialog.querySelector('#pp-btn-pdf');
             const refreshPreview = () => {
-                currentPages = buildPrintablePages(ctx.tournament, ctx.rows, state);
-                const totalShown = currentPages.reduce((sum, p) => sum + p.rows.length, 0);
-                metaBar.innerHTML = `
-                    <span><strong>${currentPages.length}</strong> página${currentPages.length === 1 ? '' : 's'} A4 lista${currentPages.length === 1 ? '' : 's'}</span>
-                    <span><strong>${totalShown}</strong> partido${totalShown === 1 ? '' : 's'} incluido${totalShown === 1 ? '' : 's'}</span>
-                    <span>Sin cortes de encuentros entre páginas</span>`;
-                stage.innerHTML = renderA4SheetsHtml(currentPages);
+                try {
+                    currentPages = buildPrintablePages(ctx.tournament, ctx.rows, state);
+                    const totalShown = currentPages.reduce((sum, p) => sum + p.rows.length, 0);
+                    if (printBtn) printBtn.disabled = false;
+                    if (pdfBtn) pdfBtn.disabled = false;
+                    metaBar.innerHTML = `
+                        <span><strong>${currentPages.length}</strong> página${currentPages.length === 1 ? '' : 's'} A4 lista${currentPages.length === 1 ? '' : 's'}</span>
+                        <span><strong>${totalShown}</strong> partido${totalShown === 1 ? '' : 's'} incluido${totalShown === 1 ? '' : 's'}</span>
+                        <span>${state.mode === 'court' ? 'Una cancha = una hoja A4' : 'Sin cortes de encuentros entre páginas'}</span>`;
+                    stage.innerHTML = renderA4SheetsHtml(currentPages);
+                } catch (error) {
+                    currentPages = [];
+                    if (printBtn) printBtn.disabled = true;
+                    if (pdfBtn) pdfBtn.disabled = true;
+                    metaBar.innerHTML = '<span><strong>Limitación física de legibilidad</strong></span>';
+                    stage.innerHTML = `<div class="planning-warning" role="alert" style="margin:12px;">${escapeHtml(error.message)}</div>`;
+                }
             };
 
             populateSubOptions();
@@ -592,12 +829,16 @@ export const openFixturePrintPreviewModal = (tournamentId, initialOptions = {}) 
             });
 
             dialog.querySelector('#pp-btn-pdf').addEventListener('click', () => {
-                const selectedText = subSelect.selectedOptions?.[0]?.textContent || '';
-                downloadScheduleSheetPdf(ctx.tournament, ctx.rows, {
-                    ...state,
-                    filterLabel: state.filterValue ? selectedText : ''
-                });
-                showToast('Planilla PDF A4 exportada.', { type: 'success' });
+                try {
+                    const selectedText = subSelect.selectedOptions?.[0]?.textContent || '';
+                    downloadScheduleSheetPdf(ctx.tournament, ctx.rows, {
+                        ...state,
+                        filterLabel: state.filterValue ? selectedText : ''
+                    });
+                    showToast('Planilla PDF A4 exportada.', { type: 'success' });
+                } catch (error) {
+                    showToast(error.message, { type: 'error', duration: 6000 });
+                }
             });
 
             dialog.querySelector('#pp-btn-print').addEventListener('click', () => {

@@ -166,9 +166,9 @@ test('el PDF completo, el PDF de una jornada y el de una cancha reflejan el fixt
     assert.equal((fullPdf.match(/  vs  /g) || []).length, rows.length, 'El PDF debe tener exactamente un renglón por partido.');
     rows.forEach(row => assert(fullPdf.includes(row.cancha), 'El PDF debe mostrar la cancha de cada partido.'));
     rows.forEach(row => assert(fullPdf.includes(row.categoryAge), 'El PDF debe mostrar la edad de la categoría.'));
-    assert.equal((fullPdf.match(/\/Type \/Page \/Parent/g) || []).length, 4, 'El PDF completo debe separar cada cancha y jornada en su propia página.');
+    assert.equal((fullPdf.match(/\/Type \/Page \/Parent/g) || []).length, 2, 'El PDF completo debe generar exactamente una página por cancha (UNA CANCHA = UNA HOJA).');
     const pageStreams = [...fullPdf.matchAll(/stream\n([\s\S]*?)\nendstream/g)].map(match => match[1]);
-    assert.equal(pageStreams.length, 4, 'El PDF debe tener un stream de contenido por página.');
+    assert.equal(pageStreams.length, 2, 'El PDF debe tener exactamente un stream de contenido por cancha.');
     pageStreams.forEach(stream => {
         const pageCourts = ['Cancha 1', 'Cancha 2'].filter(court => stream.includes(court));
         assert.equal(pageCourts.length, 1, 'Cada página del PDF debe contener una sola cancha.');
@@ -200,12 +200,13 @@ test('el PDF completo, el PDF de una jornada y el de una cancha reflejan el fixt
         teamB: `Asociación Deportiva Águilas Doradas del Sur ${index}`,
         status: 'Confirmado'
     }));
-    const multipage = decode(buildFixturePdf(tournament, many, 'TODAS LAS JORNADAS DEL TORNEO'));
-    assertPdfStructure(multipage);
-    assert.match(multipage, /Página 1 de \d+/, 'El documento debe indicar el número de página.');
-    assert.match(multipage, /Página 2 de [2-9]/, 'Cada jornada de la cancha ocupa su propia página.');
-    assert(!multipage.includes('...'), 'Los nombres largos jamás deben truncarse con puntos suspensivos.');
-    assert(multipage.includes('0.121569 0.227451 0.372549') && multipage.includes('0.933333 0.94902 0.968627') && multipage.includes('0.721569 0.768627 0.839216'));
+    const singleCourtDense = decode(buildFixturePdf(tournament, many, 'TODAS LAS JORNADAS DEL TORNEO'));
+    assertPdfStructure(singleCourtDense);
+    assert.equal((singleCourtDense.match(/\/Type \/Page \/Parent/g) || []).length, 1, '45 partidos de Cancha 1 deben entrar en su única hoja sin dividir en páginas extra.');
+    assert.match(singleCourtDense, /Página 1 de 1/, 'El documento de una sola cancha debe indicar Página 1 de 1.');
+    assert.equal((singleCourtDense.match(/  vs  /g) || []).length, 45, 'Los 45 partidos de la cancha deben estar incluidos sin omitir ni duplicar.');
+    assert(!singleCourtDense.includes('...'), 'Los nombres largos jamás deben truncarse con puntos suspensivos.');
+    assert(singleCourtDense.includes('0.121569 0.227451 0.372549') && singleCourtDense.includes('0.933333 0.94902 0.968627') && singleCourtDense.includes('0.721569 0.768627 0.839216'));
 });
 
 test('cada categoría conserva su propio descanso mínimo entre partidos', () => {

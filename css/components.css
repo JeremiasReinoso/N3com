@@ -1472,6 +1472,27 @@ dialog.ui-dialog[open] {
     padding-top: 6px;
 }
 
+.a4-preview-sheet.is-court-single-sheet .a4-sheet-header h4 {
+    font-size: var(--a4-title-fs, 18px);
+}
+
+.a4-preview-sheet.is-court-single-sheet .a4-sheet-header p {
+    font-size: var(--a4-sub-fs, 12px);
+}
+
+.a4-preview-sheet.is-court-single-sheet .a4-sheet-table {
+    font-size: var(--a4-table-fs, 10pt);
+}
+
+.a4-preview-sheet.is-court-single-sheet .a4-sheet-table th {
+    font-size: var(--a4-th-fs, 10pt);
+    padding: var(--a4-pad-y, 5pt) var(--a4-pad-x, 6pt);
+}
+
+.a4-preview-sheet.is-court-single-sheet .a4-sheet-table td {
+    padding: var(--a4-pad-y, 4pt) var(--a4-pad-x, 6pt);
+}
+
 .n3com-a4-print-root {
     display: none;
 }
@@ -1501,6 +1522,12 @@ dialog.ui-dialog[open] {
         border-radius: 0;
         page-break-after: always;
         break-after: page;
+    }
+
+    body.is-printing-a4-sheets .a4-preview-sheet.is-court-single-sheet {
+        gap: 6px;
+        page-break-inside: avoid;
+        break-inside: avoid;
     }
 
     body.is-printing-a4-sheets .a4-preview-sheet:last-child {
