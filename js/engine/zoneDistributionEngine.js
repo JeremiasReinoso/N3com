@@ -249,7 +249,7 @@ export const buildCompetitionProposal = ({ teams = [], zones = [], formatConfig 
             includePlayoffs: true,
             qualifiersTotal: adaptedQualifiers,
             thirdPlace: n >= 4,
-            standingsMode: baseConfig.standingsMode || 'wins'
+            standingsMode: baseConfig.standingsMode || 'points_table'
         }));
     }
 

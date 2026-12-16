@@ -24,13 +24,15 @@ Todos los formatos comparten exactamente la misma regla de puntuación (`Results
 
 ## 2. Criterios de Clasificación y Desempate (`StandingsEngine`)
 
-Cada categoría puede elegir su sistema de tabla:
+Cada categoría utiliza de forma predeterminada la puntuación oficial de partidos de Newcom:
 
-1. **Estándar Newcom (`wins`, predeterminado):**
+1. **Puntuación Oficial de Partido (`points_table`, predeterminado):**
+   - Victoria `2-0`: ganador **3 pts**, perdedor **1 pt**.
+   - Victoria `2-1`: ganador **3 pts**, perdedor **2 pts**.
+   - `PF`, `PC` y `DIF` representan exclusivamente la suma real de puntos anotados y recibidos en los sets disputados (nunca se mezclan con los puntos de partido `PTS`).
+   - Orden: `PTS` → `PG` → `DIF Sets (SF - SC)` → `DIF Puntos (PF - PC)` → `PF` → **Mini-tabla directa** → orden determinista.
+2. **Por Partidos Ganados (`wins`):**
    `PG` → `DIF Sets (SF - SC)` → `DIF Puntos (PF - PC)` → `PF` → **Mini-tabla de enfrentamiento directo** → orden determinista.
-2. **Tabla por Puntos FEVA (`points_table`):**
-   - Victoria `2-0`: **3 pts** · Victoria `2-1`: **2 pts** · Derrota `1-2`: **1 pt** · Derrota `0-2`: **0 pts**.
-   - Orden: `PTS` → `PG` → `DIF Sets` → `DIF Puntos` → `PF` → **Mini-tabla directa** → orden determinista.
 3. **Histórico por Puntos a Favor (`legacy_pf`):**
    - Conservado opcionalmente para reglamentos específicos que ordenan por `PF → DIF Puntos → DIF Sets → PG`.
 

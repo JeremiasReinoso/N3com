@@ -148,7 +148,7 @@ test('Método oficial Águilas Doradas (Modelo +68 Zona única + Semifinales): t
     assert.equal(status.champion.id, finalMatch.equipoLocalId);
 });
 
-test('StandingsEngine: desempate por mini-tabla en empate triple y puntuación FEVA (points_table)', () => {
+test('StandingsEngine: desempate por mini-tabla en empate triple y puntuación oficial Newcom (2-0: 3/1, 2-1: 3/2)', () => {
     const teams = [
         { id: 'a', nombre: 'Alfa' },
         { id: 'b', nombre: 'Beta' },
@@ -171,6 +171,9 @@ test('StandingsEngine: desempate por mini-tabla en empate triple y puntuación F
             setsLocal: 2, setsVisitante: 1, ganadorId: 'c'
         }
     ];
-    const fevaTable = StandingsEngine.calculateTable(teams, matches, { mode: 'points_table' });
-    assert.deepEqual(fevaTable.map(r => [r.id, r.puntosTabla]), [['a', 4], ['b', 3], ['c', 2]]);
+    // a: 3 (gana 2-0 a c) + 2 (pierde 1-2 con b) = 5 pts (SF 3, SC 2, difSets +1)
+    // b: 3 (gana 2-1 a a) + 2 (pierde 1-2 con c) = 5 pts (SF 3, SC 3, difSets 0)
+    // c: 1 (pierde 0-2 con a) + 3 (gana 2-1 a b) = 4 pts (SF 2, SC 3, difSets -1)
+    const officialTable = StandingsEngine.calculateTable(teams, matches, { mode: 'points_table' });
+    assert.deepEqual(officialTable.map(r => [r.id, r.puntosTabla]), [['a', 5], ['b', 5], ['c', 4]]);
 });

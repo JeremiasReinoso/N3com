@@ -81,11 +81,11 @@ export const initStandingsView = () => {
     const { config } = CompetitionEngine.getCategoryFormat(tournamentId, categoryId);
     const standingsData = CompetitionEngine.getStandings(tournamentId, categoryId);
 
-    const orderFormula = config.standingsMode === 'points_table'
-        ? 'Orden: puntos FEVA → PG → dif. sets → dif. puntos → PF → enfrentamiento directo'
-        : (config.standingsMode === 'legacy_pf'
-            ? 'Orden: Puntos a favor (PF) → dif. puntos → dif. sets → PG → enfrentamiento directo'
-            : 'Orden: PG → dif. sets → dif. puntos → Puntos a favor (PF) → enfrentamiento directo');
+    const orderFormula = config.standingsMode === 'legacy_pf'
+        ? 'Orden: Puntos a favor (PF) → dif. puntos → dif. sets → PG → enfrentamiento directo'
+        : (config.standingsMode === 'wins'
+            ? 'Orden: PG → dif. sets → dif. puntos → Puntos a favor (PF) → enfrentamiento directo'
+            : 'Orden: PTS (2-0: 3/1 · 2-1: 3/2) → PG → dif. sets → dif. puntos (PF − PC) → PF → enfrentamiento directo');
 
     const hasFinal = Boolean(standingsData.finalClassification && standingsData.finalClassification.length);
     const mainTitleSuffix = hasFinal ? 'Clasificación final' : 'Posiciones';

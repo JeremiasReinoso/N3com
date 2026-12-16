@@ -9,6 +9,23 @@ export const OFFICIAL_MATCH_STATUSES = Object.freeze([
     'finalizado'
 ]);
 
+export const OFFICIAL_MATCH_POINTS = Object.freeze({
+    win20: 3,
+    win21: 3,
+    loss12: 2,
+    loss02: 1
+});
+
+export const calculateMatchPoints = (setsWon, setsLost) => {
+    const won = Number(setsWon);
+    const lost = Number(setsLost);
+    if (won === 2 && lost === 0) return OFFICIAL_MATCH_POINTS.win20;
+    if (won === 2 && lost === 1) return OFFICIAL_MATCH_POINTS.win21;
+    if (won === 1 && lost === 2) return OFFICIAL_MATCH_POINTS.loss12;
+    if (won === 0 && lost === 2) return OFFICIAL_MATCH_POINTS.loss02;
+    return 0;
+};
+
 export const isOfficialMatch = match => Boolean(
     match && (match.confirmado || OFFICIAL_MATCH_STATUSES.includes(match.estado))
 );
@@ -66,6 +83,8 @@ export const evaluateMatchSets = (rawSets, equipoLocalId, equipoVisitanteId) => 
         sets,
         setsLocal,
         setsVisitante,
+        puntosPartidoLocal: calculateMatchPoints(setsLocal, setsVisitante),
+        puntosPartidoVisitante: calculateMatchPoints(setsVisitante, setsLocal),
         puntosFavor,
         puntosContra,
         diferenciaPuntos: puntosFavor - puntosContra,
@@ -83,6 +102,8 @@ export const applyMatchSets = (match, rawSets) => {
 
 export const ResultsEngine = {
     OFFICIAL_MATCH_STATUSES,
+    OFFICIAL_MATCH_POINTS,
+    calculateMatchPoints,
     isOfficialMatch,
     isMatchFinished,
     normalizeSets,

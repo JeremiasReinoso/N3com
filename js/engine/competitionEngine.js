@@ -158,7 +158,7 @@ export const CompetitionEngine = {
             return Top16Engine.getQualifiedTop16(torneoId, categoriaId, {
                 requireCompleted: options.requireCompleted !== false,
                 standingsRules: {
-                    mode: config.standingsMode || 'wins',
+                    mode: config.standingsMode || 'points_table',
                     tiebreakers: config.tiebreakers,
                     pointsSystem: config.pointsSystem
                 }
@@ -166,7 +166,12 @@ export const CompetitionEngine = {
         }
         if (config.formatId === 'CRUCES') {
             return CrucesEngine.getQualifiedTop4(torneoId, categoriaId, {
-                requireCompleted: options.requireCompleted !== false
+                requireCompleted: options.requireCompleted !== false,
+                standingsRules: {
+                    mode: config.standingsMode || 'points_table',
+                    tiebreakers: config.tiebreakers,
+                    pointsSystem: config.pointsSystem
+                }
             });
         }
         const stages = resolveStagesForConfig(config);
@@ -181,7 +186,7 @@ export const CompetitionEngine = {
             requireCompleted: options.requireCompleted !== false,
             sourcePhases,
             standingsRules: {
-                mode: config.standingsMode || 'wins',
+                mode: config.standingsMode || 'points_table',
                 tiebreakers: config.tiebreakers,
                 pointsSystem: config.pointsSystem
             }

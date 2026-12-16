@@ -1,7 +1,30 @@
 // Persistencia local del flujo principal del torneo. Esta pantalla funciona de
 // forma autónoma y no depende de la gestión de licencias.
 import { PLANNING_STAGES, isValidPlanningStage, normalizeTournamentStage } from '../domain/tournamentStages.js';
-import { applyMatchSets } from '../engine/resultsEngine.js';
+import { OFFICIAL_MATCH_POINTS, applyMatchSets } from '../engine/resultsEngine.js';
+
+const isLegacyFevaPoints = ps => Boolean(
+    ps
+    && Number(ps.win20) === 3
+    && Number(ps.win21) === 2
+    && Number(ps.loss12) === 1
+    && Number(ps.loss02) === 0
+);
+
+const normalizeStoredFormatScoring = rawCfg => {
+    if (!rawCfg || typeof rawCfg !== 'object') return rawCfg;
+    const next = { ...rawCfg };
+    if (isLegacyFevaPoints(next.pointsSystem)) {
+        next.pointsSystem = { ...OFFICIAL_MATCH_POINTS };
+    }
+    if (!next.scoringRuleVersion) {
+        if (!next.standingsMode || next.standingsMode === 'wins') {
+            next.standingsMode = 'points_table';
+        }
+        next.scoringRuleVersion = 2;
+    }
+    return next;
+};
 
 export { PLANNING_STAGES };
 
@@ -256,15 +279,27 @@ export const DataManager = {
         data.tournaments = data.tournaments.map(tournament => ({
             ...tournament,
             classificationMode: CLASSIFICATION_MODE.POINTS,
+            defaultFormatConfig: tournament.defaultFormatConfig
+                ? normalizeStoredFormatScoring(tournament.defaultFormatConfig)
+                : tournament.defaultFormatConfig,
             courts: Array.isArray(tournament.courts) && tournament.courts.length
                 ? tournament.courts.map(normalizeCourt)
                 : defaultCourts(tournament.cantidadCanchas || 2)
         }));
-        data.categories = data.categories.map(category => ({
-            ...category,
-            minimumRestBlocks: Math.max(0, Number(category.minimumRestBlocks || 0)),
-            schedulePriority: ['high', 'normal', 'low'].includes(category.schedulePriority) ? category.schedulePriority : 'normal'
-        }));
+        data.categories = data.categories.map(category => {
+            const normalizedFormat = category.formatConfig
+                ? normalizeStoredFormatScoring(category.formatConfig)
+                : category.formatConfig;
+            const migratedStandingsMode = normalizedFormat?.standingsMode
+                || (category.standingsMode === 'legacy_pf' ? 'legacy_pf' : 'points_table');
+            return {
+                ...category,
+                formatConfig: normalizedFormat,
+                standingsMode: category.standingsMode ? migratedStandingsMode : category.standingsMode,
+                minimumRestBlocks: Math.max(0, Number(category.minimumRestBlocks || 0)),
+                schedulePriority: ['high', 'normal', 'low'].includes(category.schedulePriority) ? category.schedulePriority : 'normal'
+            };
+        });
         // Compatibilidad con las zonas locales creadas por la versión
         // anterior, que guardaba sólo la categoría.
         data.zones = data.zones.map(zone => ({
@@ -431,7 +466,7 @@ export const DataManager = {
         const data = this._getStorage();
         const category = data.categories.find(item => item.id === categoriaId && item.torneoId === torneoId);
         if (!category) throw new Error('La categoría no pertenece al torneo seleccionado.');
-        category.formatConfig = formatConfig ? structuredClone(formatConfig) : null;
+        category.formatConfig = formatConfig ? { ...structuredClone(formatConfig), scoringRuleVersion: 2 } : null;
         if (formatConfig?.standingsMode) category.standingsMode = formatConfig.standingsMode;
         this._setStorage(data);
         return category.formatConfig;

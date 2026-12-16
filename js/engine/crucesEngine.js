@@ -42,15 +42,17 @@ export const CrucesEngine = {
         };
     },
 
-    getQualifiedTop4(torneoId, categoriaId, { requireCompleted = true } = {}) {
+    getQualifiedTop4(torneoId, categoriaId, { requireCompleted = true, standingsRules = {} } = {}) {
         if (requireCompleted) {
             const check = verifyGuaranteedStageCompleted(torneoId, categoriaId);
             if (!check.ok) throw new Error(check.mensaje);
         }
         const category = DataManager.getCategory(categoriaId);
-        const standingsMode = category?.formatConfig?.standingsMode || 'wins';
+        const standingsMode = standingsRules.mode || category?.formatConfig?.standingsMode || 'points_table';
         const general = StandingsEngine.calculateGeneralTable(torneoId, categoriaId, {
             mode: standingsMode,
+            tiebreakers: standingsRules.tiebreakers || category?.formatConfig?.tiebreakers,
+            pointsSystem: standingsRules.pointsSystem || category?.formatConfig?.pointsSystem,
             phases: ['ZONAS']
         });
         if (general.length < 4) {

@@ -45,7 +45,8 @@ const DEFAULT_DEFINITIONS = [
             seedingMode: 'overall_rank',
             bracketStyle: 'standard',
             thirdPlace: false,
-            standingsMode: 'wins'
+            standingsMode: 'points_table',
+            scoringRuleVersion: 2
         }
     },
     {
@@ -66,7 +67,8 @@ const DEFAULT_DEFINITIONS = [
             seedingMode: 'overall_rank',
             bracketStyle: 'standard',
             thirdPlace: false,
-            standingsMode: 'wins'
+            standingsMode: 'points_table',
+            scoringRuleVersion: 2
         }
     },
     {
@@ -87,7 +89,8 @@ const DEFAULT_DEFINITIONS = [
             thirdPlace: true,
             placementCrosses: true,
             autoInterzonals: true,
-            standingsMode: 'wins'
+            standingsMode: 'points_table',
+            scoringRuleVersion: 2
         }
     },
     {
@@ -106,7 +109,8 @@ const DEFAULT_DEFINITIONS = [
             includePlayoffs: true,
             qualifiersTotal: 4,
             thirdPlace: true,
-            standingsMode: 'wins'
+            standingsMode: 'points_table',
+            scoringRuleVersion: 2
         }
     }
 ];

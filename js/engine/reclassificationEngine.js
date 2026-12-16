@@ -346,7 +346,7 @@ export const ReclassificationEngine = {
 
         const category = DataManager.getCategory(categoriaId);
         const effectiveRules = {
-            mode: rules.mode || category?.formatConfig?.standingsMode || 'wins',
+            mode: rules.mode || category?.formatConfig?.standingsMode || 'points_table',
             tiebreakers: rules.tiebreakers || category?.formatConfig?.tiebreakers,
             pointsSystem: rules.pointsSystem || category?.formatConfig?.pointsSystem
         };

@@ -13,8 +13,8 @@ import { confirmDialog, showToast } from '../ui/feedback.js';
 import { icon } from '../ui/icons.js';
 
 const STANDINGS_MODE_OPTIONS = [
-    ['wins', 'Estándar Newcom (PG → DIF Sets → DIF Puntos → PF)'],
-    ['points_table', 'Tabla por puntos FEVA (2-0: 3 pts · 2-1: 2 pts · 1-2: 1 pt · 0-2: 0 pts)'],
+    ['points_table', 'Puntuación oficial Newcom (2-0: 3 y 1 pt · 2-1: 3 y 2 pts · PTS → PG → DIF Sets → DIF → PF)'],
+    ['wins', 'Por partidos ganados (PG → DIF Sets → DIF Puntos → PF)'],
     ['legacy_pf', 'Histórico por puntos a favor (PF → DIF Puntos → PG)']
 ];
 
@@ -171,7 +171,7 @@ export const mountCategoryFormatConfigurator = ({ container, tournamentId, categ
                         <div class="form-grid" style="padding: 8px 14px 14px;">
                             <label class="form-field">Ordenamiento oficial
                                 <select id="cfg-standings-mode">
-                                    ${renderOptionList(STANDINGS_MODE_OPTIONS, draft.standingsMode || 'wins')}
+                                    ${renderOptionList(STANDINGS_MODE_OPTIONS, draft.standingsMode || 'points_table')}
                                 </select>
                             </label>
                         </div>
@@ -194,7 +194,7 @@ export const mountCategoryFormatConfigurator = ({ container, tournamentId, categ
 
         container.querySelectorAll('[data-method-id]').forEach(btn => btn.addEventListener('click', () => syncAndRender(() => {
             const nextMethod = btn.dataset.methodId;
-            const prevStandings = draft.standingsMode || 'wins';
+            const prevStandings = draft.standingsMode || 'points_table';
             const prevGuaranteed = Number(draft.guaranteedMatches || defaultGuaranteed);
             if (nextMethod === METHODS.AGUILAS_DORADAS) {
                 draft = FormatRegistry.createMethodConfig(METHODS.AGUILAS_DORADAS, 'AGUILAS_50', { standingsMode: prevStandings });
@@ -213,7 +213,7 @@ export const mountCategoryFormatConfigurator = ({ container, tournamentId, categ
 
         form.querySelector('#cfg-aguilas-model')?.addEventListener('change', event => syncAndRender(() => {
             const modelKey = event.currentTarget.value;
-            const prevStandings = draft.standingsMode || 'wins';
+            const prevStandings = draft.standingsMode || 'points_table';
             draft = FormatRegistry.createMethodConfig(METHODS.AGUILAS_DORADAS, modelKey, { standingsMode: prevStandings });
         }));
 

@@ -116,10 +116,14 @@ export const Top16Engine = {
         }
 
         const category = DataManager.getCategory(categoriaId);
-        const standingsMode = category?.formatConfig?.standingsMode || 'wins';
+        const standingsMode = category?.formatConfig?.standingsMode || 'points_table';
         const qualified = this.getQualifiedTop16(torneoId, categoriaId, {
             requireCompleted: options.requireCompleted !== false,
-            standingsRules: { mode: standingsMode }
+            standingsRules: {
+                mode: standingsMode,
+                tiebreakers: category?.formatConfig?.tiebreakers,
+                pointsSystem: category?.formatConfig?.pointsSystem
+            }
         });
 
         const createdAll = [];

@@ -8,23 +8,42 @@ import { isMatchFinished } from './resultsEngine.js';
 
 export const DEFAULT_POINTS_SYSTEM = Object.freeze({
     win20: 3,
-    win21: 2,
-    loss12: 1,
-    loss02: 0
+    win21: 3,
+    loss12: 2,
+    loss02: 1
 });
+
+const isLegacyFevaPointsSystem = ps => Boolean(
+    ps
+    && Number(ps.win20) === 3
+    && Number(ps.win21) === 2
+    && Number(ps.loss12) === 1
+    && Number(ps.loss02) === 0
+);
+
+export const resolvePointsSystem = pointsSystem => {
+    if (!pointsSystem || isLegacyFevaPointsSystem(pointsSystem)) {
+        return DEFAULT_POINTS_SYSTEM;
+    }
+    return { ...DEFAULT_POINTS_SYSTEM, ...pointsSystem };
+};
 
 const GROUP_PHASE_SET = new Set(['ZONAS', 'LIGA', 'TODOS_CONTRA_TODOS']);
 const isRegularStandingMatch = match => (
     GROUP_PHASE_SET.has(match.phase)
+    || Boolean(match.interzonal)
     || (!match.phase && ['fase_zonas', 'cruce_especial', 'liga', 'todos_contra_todos'].includes(match.tipo))
 );
 
-const computeMatchTablePoints = (setsWon, setsLost, pointsSystem) => {
-    const ps = { ...DEFAULT_POINTS_SYSTEM, ...(pointsSystem || {}) };
-    if (setsWon === 2 && setsLost === 0) return ps.win20;
-    if (setsWon === 2 && setsLost === 1) return ps.win21;
-    if (setsWon === 1 && setsLost === 2) return ps.loss12;
-    return ps.loss02;
+export const computeMatchTablePoints = (setsWon, setsLost, pointsSystem) => {
+    const ps = resolvePointsSystem(pointsSystem);
+    const won = Number(setsWon);
+    const lost = Number(setsLost);
+    if (won === 2 && lost === 0) return ps.win20;
+    if (won === 2 && lost === 1) return ps.win21;
+    if (won === 1 && lost === 2) return ps.loss12;
+    if (won === 0 && lost === 2) return ps.loss02;
+    return 0;
 };
 
 const emptyRow = team => ({
@@ -53,30 +72,40 @@ const accumulateRows = (teams, matches, pointsSystem) => {
 
         let localPts = 0;
         let awayPts = 0;
+        let derivedSetsLocal = 0;
         match.sets.forEach(set => {
             localPts += set.puntosLocal;
             awayPts += set.puntosVisitante;
+            if (set.puntosLocal > set.puntosVisitante) derivedSetsLocal += 1;
         });
+        const setsLocal = Number.isInteger(Number(match.setsLocal)) && match.setsLocal !== null && match.setsLocal !== undefined
+            ? Number(match.setsLocal)
+            : derivedSetsLocal;
+        const setsVisitante = Number.isInteger(Number(match.setsVisitante)) && match.setsVisitante !== null && match.setsVisitante !== undefined
+            ? Number(match.setsVisitante)
+            : (match.sets.length - setsLocal);
 
         if (local) {
             local.jugados += 1;
-            local.setsFavor += Number(match.setsLocal || 0);
-            local.setsContra += Number(match.setsVisitante || 0);
+            local.setsFavor += setsLocal;
+            local.setsContra += setsVisitante;
             local.puntosFavor += localPts;
             local.puntosContra += awayPts;
-            local.puntosTabla += computeMatchTablePoints(match.setsLocal, match.setsVisitante, pointsSystem);
-            if (match.ganadorId === local.id) local.ganados += 1;
+            local.puntosTabla += computeMatchTablePoints(setsLocal, setsVisitante, pointsSystem);
+            const localWon = match.ganadorId ? match.ganadorId === local.id : setsLocal > setsVisitante;
+            if (localWon) local.ganados += 1;
             else local.perdidos += 1;
         }
 
         if (visitante) {
             visitante.jugados += 1;
-            visitante.setsFavor += Number(match.setsVisitante || 0);
-            visitante.setsContra += Number(match.setsLocal || 0);
+            visitante.setsFavor += setsVisitante;
+            visitante.setsContra += setsLocal;
             visitante.puntosFavor += awayPts;
             visitante.puntosContra += localPts;
-            visitante.puntosTabla += computeMatchTablePoints(match.setsVisitante, match.setsLocal, pointsSystem);
-            if (match.ganadorId === visitante.id) visitante.ganados += 1;
+            visitante.puntosTabla += computeMatchTablePoints(setsVisitante, setsLocal, pointsSystem);
+            const awayWon = match.ganadorId ? match.ganadorId === visitante.id : setsVisitante > setsLocal;
+            if (awayWon) visitante.ganados += 1;
             else visitante.perdidos += 1;
         }
     });
@@ -99,8 +128,8 @@ const CRITERIA_EXTRACTORS = {
 
 const defaultCriteriaForMode = mode => {
     if (mode === 'legacy_pf') return ['puntosFavor', 'diferenciaPuntos', 'diferenciaSets', 'ganados'];
-    if (mode === 'points_table') return ['puntosTabla', 'ganados', 'diferenciaSets', 'diferenciaPuntos', 'puntosFavor'];
-    return ['ganados', 'diferenciaSets', 'diferenciaPuntos', 'puntosFavor'];
+    if (mode === 'wins') return ['ganados', 'diferenciaSets', 'diferenciaPuntos', 'puntosFavor'];
+    return ['puntosTabla', 'ganados', 'diferenciaSets', 'diferenciaPuntos', 'puntosFavor'];
 };
 
 const deterministicCompare = (left, right) => (
@@ -142,8 +171,8 @@ const resolveTiedGroup = (tiedRows, finishedMatches, criteria, pointsSystem) => 
 
 // Función pura principal: calcula la tabla ordenada sobre cualquier lista de equipos y partidos.
 export const calculateTable = (teams, matches, rules = {}) => {
-    const mode = rules.mode || 'wins';
-    const pointsSystem = rules.pointsSystem || DEFAULT_POINTS_SYSTEM;
+    const mode = rules.mode || 'points_table';
+    const pointsSystem = resolvePointsSystem(rules.pointsSystem);
     const rawCriteria = Array.isArray(rules.tiebreakers) && rules.tiebreakers.length
         ? rules.tiebreakers
         : defaultCriteriaForMode(mode);
@@ -155,7 +184,7 @@ export const calculateTable = (teams, matches, rules = {}) => {
         ...row,
         puntosClasificacion: mode === 'legacy_pf'
             ? row.puntosFavor
-            : (mode === 'points_table' ? row.puntosTabla : row.ganados)
+            : (mode === 'wins' ? row.ganados : row.puntosTabla)
     }));
 
     const preSorted = [...rows].sort((left, right) => (
@@ -181,19 +210,24 @@ export const calculateTable = (teams, matches, rules = {}) => {
 
 export const StandingsEngine = {
     DEFAULT_POINTS_SYSTEM,
+    computeMatchTablePoints,
+    resolvePointsSystem,
     calculateTable,
 
     calculateGeneralTable(torneoId, categoriaId, options = {}) {
         const teams = DataManager.getTeamsByTournamentAndCategory(torneoId, categoriaId);
         const category = DataManager.getCategory(categoriaId);
         const rules = {
-            mode: options.mode || category?.formatConfig?.standingsMode || category?.standingsMode || 'wins',
+            mode: options.mode || category?.formatConfig?.standingsMode || category?.standingsMode || 'points_table',
             tiebreakers: options.tiebreakers || category?.formatConfig?.tiebreakers,
             pointsSystem: options.pointsSystem || category?.formatConfig?.pointsSystem,
             headToHead: options.headToHead
         };
         const matches = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId)
-            .filter(match => (options.phases ? options.phases.includes(match.phase) : isRegularStandingMatch(match)));
+            .filter(match => (options.phases
+                ? (options.phases.includes(match.phase)
+                    || (options.phases.includes('ZONAS') && Boolean(match.interzonal || match.tipo === 'cruce_especial')))
+                : isRegularStandingMatch(match)));
         return calculateTable(teams, matches, rules);
     },
 
@@ -204,7 +238,7 @@ export const StandingsEngine = {
         const matches = DataManager.getMatchesByTournamentAndCategory(torneoId, categoriaId)
             .filter(match => isRegularStandingMatch(match));
         const rules = {
-            mode: options.mode || category?.formatConfig?.standingsMode || category?.standingsMode || 'wins',
+            mode: options.mode || category?.formatConfig?.standingsMode || category?.standingsMode || 'points_table',
             tiebreakers: options.tiebreakers || category?.formatConfig?.tiebreakers,
             pointsSystem: options.pointsSystem || category?.formatConfig?.pointsSystem
         };
@@ -276,7 +310,7 @@ export const StandingsEngine = {
                 const allTeams = DataManager.getTeamsByTournamentAndCategory(torneoId, categoriaId);
                 const byTeam = new Map(allTeams.map(t => [t.id, t]));
                 const rules = {
-                    mode: formatConfig?.standingsMode || category?.standingsMode || 'wins',
+                    mode: formatConfig?.standingsMode || category?.standingsMode || 'points_table',
                     tiebreakers: formatConfig?.tiebreakers,
                     pointsSystem: formatConfig?.pointsSystem
                 };

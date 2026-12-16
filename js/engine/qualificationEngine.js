@@ -7,7 +7,7 @@ import { StandingsEngine } from './standingsEngine.js';
 import { isMatchFinished } from './resultsEngine.js';
 
 const sortStandingsRows = (rows, rules = {}) => {
-    const mode = rules.mode || 'wins';
+    const mode = rules.mode || 'points_table';
     return [...rows].sort((left, right) => {
         if (mode === 'legacy_pf') {
             return right.puntosFavor - left.puntosFavor
@@ -17,16 +17,16 @@ const sortStandingsRows = (rows, rules = {}) => {
                 || String(left.nombre || '').localeCompare(String(right.nombre || ''), 'es')
                 || String(left.id).localeCompare(String(right.id));
         }
-        if (mode === 'points_table') {
-            return right.puntosTabla - left.puntosTabla
-                || right.ganados - left.ganados
+        if (mode === 'wins') {
+            return right.ganados - left.ganados
                 || right.diferenciaSets - left.diferenciaSets
                 || right.diferenciaPuntos - left.diferenciaPuntos
                 || right.puntosFavor - left.puntosFavor
                 || String(left.nombre || '').localeCompare(String(right.nombre || ''), 'es')
                 || String(left.id).localeCompare(String(right.id));
         }
-        return right.ganados - left.ganados
+        return right.puntosTabla - left.puntosTabla
+            || right.ganados - left.ganados
             || right.diferenciaSets - left.diferenciaSets
             || right.diferenciaPuntos - left.diferenciaPuntos
             || right.puntosFavor - left.puntosFavor
