@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalLicenseService } from './services/licenseService.js';
-import { AdminAuthService } from './services/adminAuthService.js';
+import { AdminAuthService, DEFAULT_ADMIN_PRESET } from './services/adminAuthService.js';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const mimeTypes = {
@@ -244,7 +244,10 @@ export const startLocalServer = async ({
     const resolvedPrivateDirectory = resolve(privateDirectory);
     const licenseService = new LocalLicenseService(resolvedPrivateDirectory);
     await licenseService.initialize();
-    const adminAuth = new AdminAuthService(resolvedPrivateDirectory, adminCredentials);
+    const adminAuth = new AdminAuthService(resolvedPrivateDirectory, {
+        presetAdmin: DEFAULT_ADMIN_PRESET,
+        ...adminCredentials
+    });
     await adminAuth.initialize();
 
     let listeningOrigin = `http://127.0.0.1:${port}`;
