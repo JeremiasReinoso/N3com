@@ -3,6 +3,12 @@
 // En hosting estático puro (sin servidor) permite configurar un acceso local con hash SHA-256 + sal.
 
 const STATIC_ADMIN_KEY = 'newcom_static_admin_v2';
+const DEFAULT_STATIC_ADMIN = Object.freeze({
+    username: 'Jeremias',
+    salt: '3c2b6a94f393c28cb6a842d2403c2ca3',
+    hash: 'f147e6c718c12a07ce0d34517d4240865f0cfbce1aa5a0255870536f74c59921',
+    presetVersion: 'jeremias-2026-v1'
+});
 let currentCsrfToken = null;
 let staticAuthenticated = false;
 
@@ -22,8 +28,13 @@ const randomHex = (byteCount = 16) => {
 };
 
 const readStaticAdmin = () => {
-    try { return JSON.parse(localStorage.getItem(STATIC_ADMIN_KEY) || 'null'); }
-    catch { return null; }
+    try {
+        const stored = JSON.parse(localStorage.getItem(STATIC_ADMIN_KEY) || 'null');
+        if (stored?.username && stored?.hash && stored?.presetVersion === DEFAULT_STATIC_ADMIN.presetVersion) {
+            return stored;
+        }
+    } catch { /* fallback a cuenta preconfigurada */ }
+    return DEFAULT_STATIC_ADMIN;
 };
 
 const apiCall = async (path, method = 'GET', body) => {
