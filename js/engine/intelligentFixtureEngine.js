@@ -97,10 +97,18 @@ export const IntelligentFixtureEngine = {
         allowedDatesForMatch,
         getCategoryMeta,
         settings,
-        restByCategory = new Map()
+        restByCategory = new Map(),
+        courtForMatch = null // (match) => courtId obligatoria (asignación por zona) o null si es libre
     }) {
         const activeCourts = courts.filter(c => c.active !== false);
         const usableCourts = activeCourts.length ? activeCourts : courts;
+        // Si el partido tiene cancha obligatoria por zona/interzonal, sólo se evalúa esa cancha.
+        const restrictCourts = (match, ranked) => {
+            const forced = courtForMatch ? courtForMatch(match) : null;
+            if (!forced) return ranked;
+            const only = ranked.filter(court => court.id === forced);
+            return only.length ? only : ranked;
+        };
 
         const fixedLoads = new Map(usableCourts.map(c => [
             c.id,
@@ -154,7 +162,7 @@ export const IntelligentFixtureEngine = {
                 const date = dates[dIdx];
                 const timeBlocks = blocksByDate.get(date);
                 if (!timeBlocks?.length) continue;
-                const rankedCourts = CourtDistributionEngine.rankCourtsForAssignment(usableCourts, currentLoads, targetQuotaMap);
+                const rankedCourts = restrictCourts(match, CourtDistributionEngine.rankCourtsForAssignment(usableCourts, currentLoads, targetQuotaMap));
 
                 for (let tIdx = 0; tIdx < timeBlocks.length; tIdx += 1) {
                     const hora = timeBlocks[tIdx];
@@ -222,7 +230,7 @@ export const IntelligentFixtureEngine = {
                 const dates = preferredDatesOf(match);
                 for (const date of dates) {
                     const timeBlocks = blocksByDate.get(date) || [];
-                    const rankedCourts = CourtDistributionEngine.rankCourtsForAssignment(usableCourts, courtLoads, targetQuotaMap);
+                    const rankedCourts = restrictCourts(match, CourtDistributionEngine.rankCourtsForAssignment(usableCourts, courtLoads, targetQuotaMap));
                     for (const hora of timeBlocks) {
                         for (const court of rankedCourts) {
                             const candidate = {
@@ -328,7 +336,7 @@ export const IntelligentFixtureEngine = {
                     statesVisited += 1;
 
                     const match = orderedPool[idx];
-                    const rankedCourts = CourtDistributionEngine.rankCourtsForAssignment(usableCourts, currentLoads, targetQuotaMap);
+                    const rankedCourts = restrictCourts(match, CourtDistributionEngine.rankCourtsForAssignment(usableCourts, currentLoads, targetQuotaMap));
                     const allContext = [...otherPlaced, ...currentDayPlaced];
 
                     for (const hora of timeBlocks) {

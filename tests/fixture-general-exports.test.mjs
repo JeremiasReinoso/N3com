@@ -38,8 +38,8 @@ const createScenario = ({ from, to, start = '08:00', end = '12:00', courts, cate
     return { tournament, categories };
 };
 
-const addZone = (tournamentId, category, letters) => {
-    const zone = DataManager.createZone('Zona A', category.id, tournamentId);
+const addZone = (tournamentId, category, letters, zoneName = 'Zona A') => {
+    const zone = DataManager.createZone(zoneName, category.id, tournamentId);
     const teams = letters.map(letter => {
         const team = DataManager.createTeam(`${category.nombre} ${letter}`, category.id, tournamentId);
         DataManager.assignTeamToZone(team.id, zone.id);
@@ -84,7 +84,7 @@ const splitPlanning = (tournamentId, categories, firstDate, secondDate) => categ
 const buildMatches = (tournamentId, categories) => {
     const created = [];
     categories.forEach((category, index) => {
-        const { zone, teams } = addZone(tournamentId, category, ['A', 'B', 'C', 'D']);
+        const { zone, teams } = addZone(tournamentId, category, ['A', 'B', 'C', 'D'], index % 2 ? 'Zona B' : 'Zona A');
         created.push(pair(tournamentId, category, zone, teams[0], teams[1], index + 1));
         created.push(pair(tournamentId, category, zone, teams[2], teams[3], index + 1));
     });

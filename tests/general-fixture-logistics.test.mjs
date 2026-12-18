@@ -31,7 +31,7 @@ test('fixture general: cuatro categorías comparten dos canchas, bloques y desca
     const fixtures = [];
     const categoryTeams = new Map();
     categories.forEach((category, categoryIndex) => {
-        const zone = DataManager.createZone('Zona A', category.id, tournament.id);
+        const zone = DataManager.createZone(categoryIndex % 2 ? 'Zona B' : 'Zona A', category.id, tournament.id);
         const teams = ['A', 'B', 'C'].map(letter => {
             const team = DataManager.createTeam(`${category.nombre} ${letter}`, category.id, tournament.id);
             DataManager.assignTeamToZone(team.id, zone.id);

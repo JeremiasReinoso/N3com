@@ -4,6 +4,7 @@ import { RestEngine } from '../engine/restEngine.js';
 import { CourtDistributionEngine } from '../engine/courtDistributionEngine.js';
 import { IntelligentFixtureEngine } from '../engine/intelligentFixtureEngine.js';
 import { ConflictAssistantEngine } from '../engine/conflictAssistantEngine.js';
+import { buildZoneCourtAssignments } from '../engine/zoneCourtEngine.js';
 
 const logisticsMinutesFromTime = time => {
     const [hour, minute] = String(time).split(':').map(Number);
@@ -112,6 +113,19 @@ export const fixtureCompare = (left, right) => String(left.fecha || '9999-99-99'
     || Number(left.orden || Number.MAX_SAFE_INTEGER) - Number(right.orden || Number.MAX_SAFE_INTEGER);
 
 export const LogisticsService = {
+    // Cancha obligatoria por zona (todas las categorías comparten Zona A → Cancha 1, B → 2 …) y regla
+    // especial de interzonales. Devuelve Map<matchId, court> sólo para partidos con regla de cancha.
+    getZoneCourtAssignments(tournamentId, matches, courts) {
+        const categories = DataManager.getCategoriesByTournament(tournamentId);
+        return buildZoneCourtAssignments({
+            matches,
+            courts,
+            categoryOrder: categories.map(cat => cat.id),
+            teams: categories.flatMap(cat => DataManager.getTeamsByTournamentAndCategory(tournamentId, cat.id)),
+            zones: categories.flatMap(cat => DataManager.getZonesByTournamentAndCategory(tournamentId, cat.id))
+        });
+    },
+
     // Completa la asignación persistida de todos los partidos que forman parte
     // del fixture. Es deliberadamente global: las categorías comparten las
     // mismas canchas y ninguna pantalla debe inventar una asignación propia.
@@ -264,6 +278,8 @@ export const LogisticsService = {
         const occupied = all.filter(match => match.fecha && match.hora && match.cancha && (match.estado === 'finalizado' || isOnActiveCourt(match)));
         const pending = all.filter(match => match.estado !== 'finalizado' && (!match.fecha || !match.hora || !match.cancha || !isOnActiveCourt(match)));
 
+        const zoneCourts = this.getZoneCourtAssignments(tournamentId, pending, courts);
+
         const solved = IntelligentFixtureEngine.solveSchedule({
             pendingMatches: pending,
             fixedMatches: occupied,
@@ -272,7 +288,8 @@ export const LogisticsService = {
             allowedDatesForMatch: match => logisticsAllowedDates(tournamentId, match),
             getCategoryMeta: catId => catMap.get(catId),
             settings,
-            restByCategory
+            restByCategory,
+            courtForMatch: match => zoneCourts.get(match.id)?.id || null
         });
 
         const failures = solved.unplaced.map(match => ({
@@ -306,13 +323,15 @@ export const LogisticsService = {
             occupiedIntervals.push({ fecha: match.fecha, start, end: start + settings.blockDuration, courtId });
         });
         const updates = [];
+        const zoneCourts = this.getZoneCourtAssignments(tournamentId, movable, courts);
         movable.sort(fixtureCompare).forEach(match => {
             const start = logisticsMinutesFromTime(match.hora);
             const end = start + settings.blockDuration;
             const busyCourts = new Set(occupiedIntervals
                 .filter(item => item.fecha === match.fecha && start < item.end && item.start < end)
                 .map(item => item.courtId));
-            const court = [...courts]
+            const forced = zoneCourts.get(match.id);
+            const court = (forced && !busyCourts.has(forced.id)) ? forced : [...courts]
                 .filter(item => !busyCourts.has(item.id))
                 .sort((left, right) => loads.get(left.id) - loads.get(right.id)
                     || (busyCourts.size ? Number(left.id === courts[(busyCourts.size) % courts.length]?.id) - Number(right.id === courts[(busyCourts.size) % courts.length]?.id) : 0)
@@ -420,7 +439,10 @@ export const LogisticsService = {
             simulated[minIndex] += 1;
         }
         const allowedDiff = simulated.length ? Math.max(1, Math.max(...simulated) - Math.min(...simulated)) : 1;
-        if (scheduled.length === matches.length && totalCapacity >= matches.length && distribution.difference > allowedDiff) {
+        // La asignación por zona define la distribución entre canchas: el equilibrio de carga sólo se exige
+        // cuando ningún partido pendiente está sujeto a la regla de zona/interzonal.
+        const zoneRuleActive = this.getZoneCourtAssignments(tournamentId, scheduled, activeCourts).size > 0;
+        if (!zoneRuleActive && scheduled.length === matches.length && totalCapacity >= matches.length && distribution.difference > allowedDiff) {
             issues.push({ type: 'distribution', message: `La distribución de partidos entre canchas no es equilibrada: ${JSON.stringify(distribution.byCourt)}.` });
         }
         return { valid: issues.length === 0 && scheduled.length === matches.length, issues, distribution, matches: scheduled };

@@ -66,7 +66,9 @@ test('la planificación es independiente, compatible y nunca duplica ni elimina 
     const filtered = filterFixtureMatches(DataManager.getMatchesByTournamentAndCategory(tournament.id, mixed.id), {
         date: '2026-10-09', categoryId: mixed.id, phase: 'ZONAS', zoneId: zone.id, court: 'Cancha 1'
     });
-    assert.deepEqual(filtered.map(match => match.id), [first.id], 'Los cinco filtros del fixture deben combinarse.');
+    // Con la asignación por zona, los dos partidos de Zona A comparten Cancha 1.
+    assert.deepEqual(filtered.map(match => match.id).sort(), before.map(match => match.id).sort(), 'Los cinco filtros del fixture deben combinarse.');
+    assert(filtered.some(match => match.id === first.id));
 
     assert.throws(() => DataManager.setTournamentCalendar(tournament.id, '2026-10-10', '2026-10-10', '09:00', '20:00', [], { allowUsedDateRemoval: false }), error => error.code === 'CALENDAR_DATE_IN_USE' && error.usage[0].categoryNames.includes('+50 Mixto'));
     assert(ids.every(id => DataManager.getMatchesByTournamentAndCategory(tournament.id, mixed.id).some(match => match.id === id)), 'La advertencia de calendario no debe tocar partidos.');

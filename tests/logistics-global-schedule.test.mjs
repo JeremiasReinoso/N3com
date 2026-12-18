@@ -16,14 +16,14 @@ const buildTournament = (count, end = '20:00') => {
     DataManager.setTournamentCourts(tournament.id, [{ id: 'court_1', name: 'Cancha 1' }, { id: 'court_2', name: 'Cancha 2' }]);
     DataManager.setTournamentSchedulingSettings(tournament.id, 30, 35, 30);
     const category = DataManager.createCategory('+40 Mixto', tournament.id);
-    const zone = DataManager.createZone('Zona única', category.id, tournament.id);
+    const zones = ['Zona A', 'Zona B'].map(name => DataManager.createZone(name, category.id, tournament.id));
     const teams = Array.from({ length: count * 2 }, (_, index) => {
         const team = DataManager.createTeam(`Equipo ${index + 1}`, category.id, tournament.id);
-        DataManager.assignTeamToZone(team.id, zone.id);
+        DataManager.assignTeamToZone(team.id, zones[Math.floor(index / 2) % 2].id);
         return team;
     });
     DataManager.addMatches(Array.from({ length: count }, (_, index) => ({
-        torneoId: tournament.id, categoriaId: category.id, zonaId: zone.id, phase: 'ZONAS', tipo: 'fase_zonas',
+        torneoId: tournament.id, categoriaId: category.id, zonaId: zones[index % 2].id, phase: 'ZONAS', tipo: 'fase_zonas',
         equipoLocalId: teams[index * 2].id, equipoVisitanteId: teams[index * 2 + 1].id,
         estado: 'pendiente', confirmado: true
     })));

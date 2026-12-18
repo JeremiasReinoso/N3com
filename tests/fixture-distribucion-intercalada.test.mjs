@@ -25,12 +25,12 @@ const buildTournament = () => {
     return tournament;
 };
 
-const addCategoryWithZone = (tournamentId, nombre) => {
+const addCategoryWithZone = (tournamentId, nombre, zoneName = 'Zona A') => {
     const category = DataManager.createCategory(nombre, tournamentId);
     DataManager.setCategoryPlanning(tournamentId, category.id, [
         { date: '2026-10-09', stages: ['ZONAS'] }
     ]);
-    const zone = DataManager.createZone('Zona A', category.id, tournamentId);
+    const zone = DataManager.createZone(zoneName, category.id, tournamentId);
     return { category, zone };
 };
 
@@ -58,8 +58,8 @@ const zoneMatch = (tournamentId, category, zone, local, visitante, orden) => ({
 test('fixture general: 4 categorías intercaladas, dos canchas y Águilas Doradas sin partidos consecutivos', () => {
     memory.clear();
     const tournament = buildTournament();
-    const [cat40, cat50, cat60, cat68] = ['+40 Mixto', '+50 Masculino', '+60 Mixto', '+68 Femenino']
-        .map(nombre => addCategoryWithZone(tournament.id, nombre));
+    const [cat40, cat50, cat60, cat68] = [['+40 Mixto', 'Zona A'], ['+50 Masculino', 'Zona B'], ['+60 Mixto', 'Zona A'], ['+68 Femenino', 'Zona B']]
+        .map(([nombre, zoneName]) => addCategoryWithZone(tournament.id, nombre, zoneName));
 
     const aguilas = addTeam(tournament.id, cat40.category.id, cat40.zone.id, 'Águilas Doradas');
     const b = addTeam(tournament.id, cat40.category.id, cat40.zone.id, 'Equipo B');

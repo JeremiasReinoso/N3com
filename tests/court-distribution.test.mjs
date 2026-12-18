@@ -19,11 +19,12 @@ const createScenario = (count, courtCount) => {
     DataManager.setTournamentCourts(tournament.id, Array.from({ length: courtCount }, (_, index) => ({ id: `court_${index + 1}`, name: `Cancha ${index + 1}` })));
     DataManager.setTournamentSchedulingSettings(tournament.id, 30, 0, 30);
     const category = DataManager.createCategories(['+40 Mixto'], tournament.id)[0];
-    const zone = DataManager.createZone('Zona A', category.id, tournament.id);
+    // Una zona por cancha: la cancha se asigna por zona (Zona A → Cancha 1, Zona B → Cancha 2, ...).
+    const zones = Array.from({ length: courtCount }, (_, index) => DataManager.createZone(`Zona ${String.fromCharCode(65 + index)}`, category.id, tournament.id));
     const teams = Array.from({ length: count * 2 }, (_, index) => DataManager.createTeam(`Equipo ${index + 1}`, category.id, tournament.id));
-    teams.forEach(team => DataManager.assignTeamToZone(team.id, zone.id));
+    teams.forEach((team, index) => DataManager.assignTeamToZone(team.id, zones[Math.floor(index / 2) % courtCount].id));
     DataManager.addMatches(Array.from({ length: count }, (_, index) => ({
-        torneoId: tournament.id, categoriaId: category.id, zonaId: zone.id, phase: 'ZONAS',
+        torneoId: tournament.id, categoriaId: category.id, zonaId: zones[index % courtCount].id, phase: 'ZONAS',
         equipoLocalId: teams[index * 2].id, equipoVisitanteId: teams[index * 2 + 1].id,
         fecha: null, hora: null, cancha: null, estado: 'pendiente', confirmado: true, orden: index + 1
     })));
