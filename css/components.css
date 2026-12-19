@@ -1059,6 +1059,78 @@ dialog.ui-dialog[open] {
 }
 
 /* ==========================================================================
+   Diálogo de confirmación de victoria por ausencia
+   ========================================================================== */
+.forfeit-dialog-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-toast);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(6, 9, 15, 0.78);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-normal) var(--ease-standard);
+}
+.forfeit-dialog-overlay.visible {
+    opacity: 1;
+    pointer-events: auto;
+}
+.forfeit-dialog {
+    width: min(calc(100vw - 32px), 440px);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-card);
+    padding: 24px;
+    box-shadow: var(--shadow-lg);
+    transform: scale(0.95);
+    transition: transform var(--dur-normal) var(--ease-standard);
+}
+.forfeit-dialog-overlay.visible .forfeit-dialog {
+    transform: scale(1);
+}
+.forfeit-dialog h3 {
+    margin: 0 0 12px;
+    font-size: var(--text-lg);
+    font-weight: 700;
+    color: var(--text-primary);
+}
+.forfeit-dialog p {
+    margin: 0 0 10px;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+.forfeit-dialog p:last-of-type {
+    margin-bottom: 20px;
+}
+.forfeit-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+.forfeit-dialog-actions .btn-primary,
+.forfeit-dialog-actions .btn-secondary {
+    min-width: 140px;
+}
+
+.forfeit-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 8px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+    background: var(--status-warning);
+    border-radius: var(--radius-control);
+    white-space: nowrap;
+}
+
+/* ==========================================================================
    Notificaciones Toast
    ========================================================================== */
 .ui-toast-region {

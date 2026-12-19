@@ -723,7 +723,8 @@ export const fixtureRows = ({ matches, categories, teams, zones, phaseLabels, fi
             teamB: team(match.equipoVisitanteId),
             status: statusLabel(match.estado),
             sets: Array.isArray(match.sets) ? match.sets : [],
-            score: match.score || ''
+            score: match.score || '',
+            victoryByForfeit: Boolean(match.victoryByForfeit)
         };
     });
 };

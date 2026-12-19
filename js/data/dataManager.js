@@ -177,12 +177,13 @@ const normalizeMatch = match => {
         estado: match.estado || 'pendiente',
         confirmado: match.confirmado ?? match.estado !== 'borrador',
         sets: match.sets || [],
-        ganadorId: match.ganadorId || null
+        ganadorId: match.ganadorId || null,
+        victoryByForfeit: Boolean(match.victoryByForfeit)
     };
 };
 // La única fuente del resultado son los puntos reales de cada set.
 // Delega en ResultsEngine para mantener una única regla en escritorio y web.
-const applyInternalResult = (match, rawSets) => applyMatchSets(match, rawSets);
+const applyInternalResult = (match, rawSets, options = {}) => applyMatchSets(match, rawSets, options);
 
 const advanceBracketWinner = (data, source) => {
     const loserId = source.ganadorId === source.equipoLocalId ? source.equipoVisitanteId : source.equipoLocalId;
@@ -318,7 +319,8 @@ export const DataManager = {
             if (hasDetailedSets) {
                 const restored = normalizeMatch(normalizedMatch);
                 try {
-                    applyInternalResult(restored, restored.sets);
+                    // Preservar el flag de victoria por ausencia al restaurar
+                    applyInternalResult(restored, restored.sets, { victoryByForfeit: Boolean(restored.victoryByForfeit) });
                     return restored;
                 } catch (error) {
                     console.warn(`[DataManager] Partido ${restored.id} con sets inválidos restaurado como pendiente.`, error?.message);
@@ -987,12 +989,12 @@ export const DataManager = {
         ));
         this._setStorage(data);
     },
-    updateMatchResult(matchId, sets) {
+    updateMatchResult(matchId, sets, options = {}) {
         const data = this._getStorage();
         const match = data.matches.find(item => item.id === matchId);
         if (!match) throw new Error('No se encontró el partido.');
         if (!match.confirmado && match.estado !== 'programado' && match.estado !== 'finalizado') throw new Error('El partido debe confirmarse antes de cargar un resultado.');
-        applyInternalResult(match, sets);
+        applyInternalResult(match, sets, options);
         advanceBracketWinner(data, match);
         autoGenerateCrucesFinalIfReady(data, match);
         this._setStorage(data);

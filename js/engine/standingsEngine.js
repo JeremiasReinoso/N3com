@@ -70,20 +70,43 @@ const accumulateRows = (teams, matches, pointsSystem) => {
         if ((!local || !visitante) && !allowPartialInterzonal) return;
         if (!local && !visitante) return;
 
-        let localPts = 0;
-        let awayPts = 0;
-        let derivedSetsLocal = 0;
-        match.sets.forEach(set => {
-            localPts += set.puntosLocal;
-            awayPts += set.puntosVisitante;
-            if (set.puntosLocal > set.puntosVisitante) derivedSetsLocal += 1;
-        });
-        const setsLocal = Number.isInteger(Number(match.setsLocal)) && match.setsLocal !== null && match.setsLocal !== undefined
-            ? Number(match.setsLocal)
-            : derivedSetsLocal;
-        const setsVisitante = Number.isInteger(Number(match.setsVisitante)) && match.setsVisitante !== null && match.setsVisitante !== undefined
-            ? Number(match.setsVisitante)
-            : (match.sets.length - setsLocal);
+        const isForfeit = Boolean(match.victoryByForfeit);
+        let localPts, awayPts, setsLocal, setsVisitante;
+
+        if (isForfeit) {
+            // Victoria por ausencia: ganador 3 pts, perdedor 0 pts, sets 2-0, puntos 30-0 / 0-30
+            const localWon = match.ganadorId === match.equipoLocalId;
+            if (localWon) {
+                localPts = 30;
+                awayPts = 0;
+                setsLocal = 2;
+                setsVisitante = 0;
+            } else {
+                localPts = 0;
+                awayPts = 30;
+                setsLocal = 0;
+                setsVisitante = 2;
+            }
+        } else {
+            // Partido normal
+            localPts = 0;
+            awayPts = 0;
+            let derivedSetsLocal = 0;
+            match.sets.forEach(set => {
+                localPts += set.puntosLocal;
+                awayPts += set.puntosVisitante;
+                if (set.puntosLocal > set.puntosVisitante) derivedSetsLocal += 1;
+            });
+            setsLocal = Number.isInteger(Number(match.setsLocal)) && match.setsLocal !== null && match.setsLocal !== undefined
+                ? Number(match.setsLocal)
+                : derivedSetsLocal;
+            setsVisitante = Number.isInteger(Number(match.setsVisitante)) && match.setsVisitante !== null && match.setsVisitante !== undefined
+                ? Number(match.setsVisitante)
+                : (match.sets.length - setsLocal);
+        }
+
+        // Determinar ganador basado en ganadorId del partido (más fiable que comparar sets)
+        const localWon = match.ganadorId ? match.ganadorId === match.equipoLocalId : setsLocal > setsVisitante;
 
         if (local) {
             local.jugados += 1;
@@ -91,8 +114,12 @@ const accumulateRows = (teams, matches, pointsSystem) => {
             local.setsContra += setsVisitante;
             local.puntosFavor += localPts;
             local.puntosContra += awayPts;
-            local.puntosTabla += computeMatchTablePoints(setsLocal, setsVisitante, pointsSystem);
-            const localWon = match.ganadorId ? match.ganadorId === local.id : setsLocal > setsVisitante;
+            if (isForfeit) {
+                // En ausencia: ganador 3 pts, perdedor 0 pts
+                local.puntosTabla += localWon ? pointsSystem.win20 : 0;
+            } else {
+                local.puntosTabla += computeMatchTablePoints(setsLocal, setsVisitante, pointsSystem);
+            }
             if (localWon) local.ganados += 1;
             else local.perdidos += 1;
         }
@@ -103,8 +130,13 @@ const accumulateRows = (teams, matches, pointsSystem) => {
             visitante.setsContra += setsLocal;
             visitante.puntosFavor += awayPts;
             visitante.puntosContra += localPts;
-            visitante.puntosTabla += computeMatchTablePoints(setsVisitante, setsLocal, pointsSystem);
-            const awayWon = match.ganadorId ? match.ganadorId === visitante.id : setsVisitante > setsLocal;
+            if (isForfeit) {
+                // En ausencia: ganador 3 pts, perdedor 0 pts
+                visitante.puntosTabla += !localWon ? pointsSystem.win20 : 0;
+            } else {
+                visitante.puntosTabla += computeMatchTablePoints(setsVisitante, setsLocal, pointsSystem);
+            }
+            const awayWon = !localWon;
             if (awayWon) visitante.ganados += 1;
             else visitante.perdidos += 1;
         }

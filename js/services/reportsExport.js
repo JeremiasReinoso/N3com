@@ -207,7 +207,8 @@ export const buildResultsPdf = ({ tournament, category, formatLabel = '', matche
             line(268, 488, 8, 'PARTIDO', true),
             line(500, 488, 8, 'SETS', true),
             line(640, 488, 8, 'MARCADOR', true),
-            line(702, 488, 8, 'GANADOR', true)
+            line(702, 488, 8, 'GANADOR', true),
+            line(760, 488, 8, 'TIPO', true)
         );
         let y = 468;
         if (!pageRows.length) {
@@ -222,13 +223,15 @@ export const buildResultsPdf = ({ tournament, category, formatLabel = '', matche
                 : 'Pendiente';
             const scoreText = match.estado === 'finalizado' ? `${match.score} (${match.puntosFavor}-${match.puntosContra})` : 'Pend.';
             const winnerText = match.estado === 'finalizado' ? teamName(match.ganadorId) : '-';
+            const typeText = match.victoryByForfeit ? 'Ausencia' : 'Normal';
             cmds.push('0.08 0.12 0.2 rg',
                 line(42, y, 8, clip(when, 17)),
                 line(130, y, 8, clip(stageText, 26)),
                 line(268, y, 8, clip(pairText, 44), true),
                 line(500, y, 8, clip(setsText, 27)),
                 line(640, y, 8, clip(scoreText, 13), true),
-                line(702, y, 8, clip(winnerText, 18))
+                line(702, y, 8, clip(winnerText, 18)),
+                line(760, y, 8, clip(typeText, 10))
             );
             cmds.push('0.85 0.87 0.90 RG', `40 ${y - 6} m 802 ${y - 6} l S`, '0.08 0.12 0.2 rg');
             y -= 24;
@@ -249,7 +252,7 @@ export const buildResultsCsv = ({ matches = [], teams = [], zones = [], phaseLab
     const esc = value => `"${String(value ?? '').replaceAll('"', '""')}"`;
     const teamName = id => teams.find(item => item.id === id)?.nombre || 'Por definir';
     const zoneName = id => zones.find(item => item.id === id)?.nombre || '';
-    const header = ['Fecha', 'Hora', 'Cancha', 'Etapa', 'Zona', 'Local', 'Visitante', 'Estado', 'Set 1', 'Set 2', 'Set 3', 'Marcador', 'PF Local', 'PC Local', 'Ganador'];
+    const header = ['Fecha', 'Hora', 'Cancha', 'Etapa', 'Zona', 'Local', 'Visitante', 'Estado', 'Set 1', 'Set 2', 'Set 3', 'Marcador', 'PF Local', 'PC Local', 'Ganador', 'Tipo'];
     const body = matches.map(match => [
         match.fecha || '', match.hora || '', match.cancha || '',
         phaseLabels[match.phase || 'ZONAS'] || match.phase || 'Zonas',
@@ -261,7 +264,8 @@ export const buildResultsCsv = ({ matches = [], teams = [], zones = [], phaseLab
         match.sets?.[2] ? `${match.sets[2].puntosLocal}-${match.sets[2].puntosVisitante}` : '',
         match.score || '',
         match.puntosFavor ?? '', match.puntosContra ?? '',
-        match.ganadorId ? teamName(match.ganadorId) : ''
+        match.ganadorId ? teamName(match.ganadorId) : '',
+        match.victoryByForfeit ? 'Ausencia' : 'Normal'
     ]);
     return [header, ...body].map(row => row.map(esc).join(';')).join('\r\n');
 };

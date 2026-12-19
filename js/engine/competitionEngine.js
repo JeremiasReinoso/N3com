@@ -137,8 +137,8 @@ export const CompetitionEngine = {
         return SchedulingEngine.scheduleTournament(torneoId);
     },
 
-    recordResult(matchId, sets) {
-        DataManager.updateMatchResult(matchId, sets);
+    recordResult(matchId, sets, options = {}) {
+        DataManager.updateMatchResult(matchId, sets, options);
     },
 
     getStandings(torneoId, categoriaId, options = {}) {
