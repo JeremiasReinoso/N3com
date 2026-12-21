@@ -170,6 +170,7 @@ const deduplicateGroupPairs = matches => {
 };
 const normalizeMatch = match => {
     const phase = phaseFor(match);
+    const forfeit = Boolean(match.victory_by_forfeit ?? match.victoryByForfeit ?? false);
     return {
         ...match,
         phase,
@@ -178,7 +179,8 @@ const normalizeMatch = match => {
         confirmado: match.confirmado ?? match.estado !== 'borrador',
         sets: match.sets || [],
         ganadorId: match.ganadorId || null,
-        victoryByForfeit: Boolean(match.victoryByForfeit)
+        victoryByForfeit: forfeit,
+        victory_by_forfeit: forfeit
     };
 };
 // La única fuente del resultado son los puntos reales de cada set.
@@ -320,7 +322,8 @@ export const DataManager = {
                 const restored = normalizeMatch(normalizedMatch);
                 try {
                     // Preservar el flag de victoria por ausencia al restaurar
-                    applyInternalResult(restored, restored.sets, { victoryByForfeit: Boolean(restored.victoryByForfeit) });
+                    const forfeit = Boolean(restored.victory_by_forfeit ?? restored.victoryByForfeit ?? false);
+                    applyInternalResult(restored, restored.sets, { victoryByForfeit: forfeit, victory_by_forfeit: forfeit });
                     return restored;
                 } catch (error) {
                     console.warn(`[DataManager] Partido ${restored.id} con sets inválidos restaurado como pendiente.`, error?.message);
