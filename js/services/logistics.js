@@ -278,7 +278,7 @@ export const LogisticsService = {
         const occupied = all.filter(match => match.fecha && match.hora && match.cancha && (match.estado === 'finalizado' || isOnActiveCourt(match)));
         const pending = all.filter(match => match.estado !== 'finalizado' && (!match.fecha || !match.hora || !match.cancha || !isOnActiveCourt(match)));
 
-        const zoneCourts = this.getZoneCourtAssignments(tournamentId, pending, courts);
+        const zoneCourts = this.getZoneCourtAssignments(tournamentId, all, courts);
 
         const solved = IntelligentFixtureEngine.solveSchedule({
             pendingMatches: pending,
@@ -289,7 +289,7 @@ export const LogisticsService = {
             getCategoryMeta: catId => catMap.get(catId),
             settings,
             restByCategory,
-            courtForMatch: match => zoneCourts.get(match.id)?.id || null
+            preferredCourtForMatch: match => zoneCourts.get(match.id)?.id || null
         });
 
         const failures = solved.unplaced.map(match => ({
@@ -313,33 +313,59 @@ export const LogisticsService = {
         const movable = fixture.filter(match => match.estado !== 'finalizado');
         const fixed = fixture.filter(match => match.estado === 'finalizado');
         const resolveCourtId = match => allCourts.find(item => item.id === match.courtId || item.name === match.cancha)?.id || null;
+        const fixedLoads = new Map(courts.map(court => [court.id, 0]));
         const loads = new Map(courts.map(court => [court.id, 0]));
         const occupiedIntervals = [];
         fixed.forEach(match => {
             const courtId = resolveCourtId(match);
             if (!courtId) return;
-            if (loads.has(courtId)) loads.set(courtId, loads.get(courtId) + 1);
+            if (loads.has(courtId)) {
+                loads.set(courtId, loads.get(courtId) + 1);
+                fixedLoads.set(courtId, fixedLoads.get(courtId) + 1);
+            }
             const start = logisticsMinutesFromTime(match.hora);
             occupiedIntervals.push({ fecha: match.fecha, start, end: start + settings.blockDuration, courtId });
         });
-        const updates = [];
-        const zoneCourts = this.getZoneCourtAssignments(tournamentId, movable, courts);
-        movable.sort(fixtureCompare).forEach(match => {
+        const quotas = CourtDistributionEngine.calculateTargetCourtQuotas(fixture.length, courts, fixedLoads);
+        const targetQuotaMap = new Map(quotas.map(q => [q.courtId, q.target]));
+        const zoneCourts = this.getZoneCourtAssignments(tournamentId, fixture, courts);
+        const preferredIdOf = match => zoneCourts.get(match.id)?.id || null;
+
+        const workingMovable = movable.map(match => ({ ...match }));
+        workingMovable.sort(fixtureCompare).forEach(match => {
             const start = logisticsMinutesFromTime(match.hora);
             const end = start + settings.blockDuration;
             const busyCourts = new Set(occupiedIntervals
                 .filter(item => item.fecha === match.fecha && start < item.end && item.start < end)
                 .map(item => item.courtId));
-            const forced = zoneCourts.get(match.id);
-            const court = (forced && !busyCourts.has(forced.id)) ? forced : [...courts]
-                .filter(item => !busyCourts.has(item.id))
-                .sort((left, right) => loads.get(left.id) - loads.get(right.id)
-                    || (busyCourts.size ? Number(left.id === courts[(busyCourts.size) % courts.length]?.id) - Number(right.id === courts[(busyCourts.size) % courts.length]?.id) : 0)
-                    || left.name.localeCompare(right.name, 'es', { numeric: true }))[0];
+            const availableCourts = courts.filter(item => !busyCourts.has(item.id));
+            const court = CourtDistributionEngine.rankCourtsForAssignment(
+                availableCourts,
+                loads,
+                targetQuotaMap,
+                preferredIdOf(match)
+            )[0];
             if (!court) return;
             occupiedIntervals.push({ fecha: match.fecha, start, end, courtId: court.id });
             loads.set(court.id, loads.get(court.id) + 1);
-            if (match.courtId !== court.id || match.cancha !== court.name) updates.push({ ...match, courtId: court.id, cancha: court.name });
+            match.courtId = court.id;
+            match.cancha = court.name;
+        });
+
+        const combined = [...fixed.map(m => ({ ...m })), ...workingMovable];
+        CourtDistributionEngine.rebalanceCourtAssignments({
+            matches: combined,
+            movableIds: new Set(workingMovable.map(m => m.id)),
+            courts,
+            targetQuotaMap,
+            preferredCourtForMatch: preferredIdOf,
+            blockDuration: settings.blockDuration
+        });
+
+        const originalById = new Map(movable.map(m => [m.id, m]));
+        const updates = workingMovable.filter(match => {
+            const prev = originalById.get(match.id);
+            return !prev || prev.courtId !== match.courtId || prev.cancha !== match.cancha;
         });
         if (updates.length) DataManager.updateMatches(updates);
         const validation = this.validateSchedule(tournamentId);
@@ -377,8 +403,28 @@ export const LogisticsService = {
         const matches = this.getTournamentMatches(tournamentId).filter(logisticsIsOfficial);
         const issues = [];
         const scheduled = [];
+        const seenMatchIds = new Set();
+        const seenPairings = new Map();
         matches.forEach(match => {
             const label = this.getMatchLabel(tournamentId, match);
+            if (seenMatchIds.has(match.id)) {
+                issues.push(logisticsIssue(match, 'duplicate', `${label}: partido duplicado con el mismo identificador (${match.id}).`));
+                return;
+            }
+            seenMatchIds.add(match.id);
+            if (match.equipoLocalId && match.equipoVisitanteId && !match.revancha) {
+                const phaseKey = match.phase || 'ZONAS';
+                const scopeKey = ['ZONAS', 'LIGA', 'ZONA_FINAL'].includes(phaseKey)
+                    ? (match.subZoneId || match.zonaId || '')
+                    : String(match.placementRank || match.llaveIndex || '');
+                const pairKey = [match.categoriaId, phaseKey, scopeKey, ...[String(match.equipoLocalId), String(match.equipoVisitanteId)].sort()].join(':');
+                const previousMatch = seenPairings.get(pairKey);
+                if (previousMatch && !previousMatch.revancha) {
+                    issues.push({ type: 'duplicate', matchId: match.id, otherId: previousMatch.id, message: `${label}: enfrentamiento duplicado en la misma etapa.` });
+                } else {
+                    seenPairings.set(pairKey, match);
+                }
+            }
             if (!DataManager.getCategory(match.categoriaId) || DataManager.getCategory(match.categoriaId)?.torneoId !== tournamentId || match.torneoId !== tournamentId) {
                 issues.push(logisticsIssue(match, 'category', `${label}: la categoría no pertenece al torneo.`));
             }
@@ -439,11 +485,19 @@ export const LogisticsService = {
             simulated[minIndex] += 1;
         }
         const allowedDiff = simulated.length ? Math.max(1, Math.max(...simulated) - Math.min(...simulated)) : 1;
-        // La asignación por zona define la distribución entre canchas: el equilibrio de carga sólo se exige
-        // cuando ningún partido pendiente está sujeto a la regla de zona/interzonal.
-        const zoneRuleActive = this.getZoneCourtAssignments(tournamentId, scheduled, activeCourts).size > 0;
-        if (!zoneRuleActive && scheduled.length === matches.length && totalCapacity >= matches.length && distribution.difference > allowedDiff) {
-            issues.push({ type: 'distribution', message: `La distribución de partidos entre canchas no es equilibrada: ${JSON.stringify(distribution.byCourt)}.` });
+        if (scheduled.length === matches.length && totalCapacity >= matches.length) {
+            if (simulated.length && Math.min(...simulated) > 0) {
+                const unusedCourts = activeCourts.filter(court => (loads.get(court.id) || 0) === 0);
+                if (unusedCourts.length) {
+                    issues.push({
+                        type: 'unused-court',
+                        message: `Existen canchas disponibles sin utilizar (${unusedCourts.map(c => c.name).join(', ')}): ${JSON.stringify(distribution.byCourt)}.`
+                    });
+                }
+            }
+            if (distribution.difference > allowedDiff) {
+                issues.push({ type: 'distribution', message: `La distribución de partidos entre canchas no es equilibrada: ${JSON.stringify(distribution.byCourt)}.` });
+            }
         }
         return { valid: issues.length === 0 && scheduled.length === matches.length, issues, distribution, matches: scheduled };
     },
