@@ -29,21 +29,25 @@ export const FORFEIT_MATCH_POINTS = Object.freeze({
 });
 
 export const isForfeitScore = (sets) => {
-    if (!Array.isArray(sets) || sets.length < 2) return false;
-    const firstTwo = sets.slice(0, 2);
-    return firstTwo.every(set =>
-        (set.puntosLocal === 15 && set.puntosVisitante === 0) ||
-        (set.puntosLocal === 0 && set.puntosVisitante === 15)
+    if (!Array.isArray(sets) || sets.length !== 2) return false;
+    const s0Local = Number(sets[0]?.puntosLocal);
+    const s0Visitante = Number(sets[0]?.puntosVisitante);
+    const s1Local = Number(sets[1]?.puntosLocal);
+    const s1Visitante = Number(sets[1]?.puntosVisitante);
+    return (
+        (s0Local === 15 && s0Visitante === 0 && s1Local === 15 && s1Visitante === 0)
+        || (s0Local === 0 && s0Visitante === 15 && s1Local === 0 && s1Visitante === 15)
     );
 };
 
-export const calculateMatchPoints = (setsWon, setsLost) => {
+export const calculateMatchPoints = (setsWon, setsLost, options = {}) => {
     const won = Number(setsWon);
     const lost = Number(setsLost);
-    if (won === 2 && lost === 0) return OFFICIAL_MATCH_POINTS.win20;
+    const isForfeit = Boolean(options?.victory_by_forfeit ?? options?.victoryByForfeit ?? false);
+    if (won === 2 && lost === 0) return isForfeit ? FORFEIT_MATCH_POINTS.winner : OFFICIAL_MATCH_POINTS.win20;
     if (won === 2 && lost === 1) return OFFICIAL_MATCH_POINTS.win21;
     if (won === 1 && lost === 2) return OFFICIAL_MATCH_POINTS.loss12;
-    if (won === 0 && lost === 2) return OFFICIAL_MATCH_POINTS.loss02;
+    if (won === 0 && lost === 2) return isForfeit ? FORFEIT_MATCH_POINTS.loser : OFFICIAL_MATCH_POINTS.loss02;
     return 0;
 };
 
@@ -82,8 +86,9 @@ export const normalizeSets = rawSets => {
 };
 
 export const evaluateMatchSets = (rawSets, equipoLocalId, equipoVisitanteId, options = {}) => {
-    const { victoryByForfeit = false } = options;
+    const requestedForfeit = Boolean(options?.victory_by_forfeit ?? options?.victoryByForfeit ?? false);
     const sets = normalizeSets(rawSets);
+    const victoryByForfeit = Boolean(requestedForfeit && isForfeitScore(sets));
     const setsLocal = sets.filter(set => set.puntosLocal > set.puntosVisitante).length;
     const setsVisitante = sets.length - setsLocal;
     const firstTwoAreSplit = sets.length === 3
@@ -96,14 +101,16 @@ export const evaluateMatchSets = (rawSets, equipoLocalId, equipoVisitanteId, opt
     }
 
     let puntosPartidoLocal, puntosPartidoVisitante, puntosFavor, puntosContra, diferenciaPuntos;
-    let ganadorId, perdedorId, score;
+    let ganadorId, perdedorId, score, resolvedSetsLocal, resolvedSetsVisitante;
 
     if (victoryByForfeit) {
-        // Victoria por ausencia: ganador 3 pts, perdedor 0 pts, sets 2-0, 30-0 / 0-30
+        // Victoria por ausencia: ganador 3 pts, perdedor 0 pts, sets 2-0 (o 0-2 si ganó visitante), 30-0 / 0-30
         const localWon = setsLocal === 2;
         ganadorId = localWon ? equipoLocalId : equipoVisitanteId;
         perdedorId = localWon ? equipoVisitanteId : equipoLocalId;
-        score = '2-0';
+        resolvedSetsLocal = localWon ? FORFEIT_MATCH_POINTS.setsWinner : FORFEIT_MATCH_POINTS.setsLoser;
+        resolvedSetsVisitante = localWon ? FORFEIT_MATCH_POINTS.setsLoser : FORFEIT_MATCH_POINTS.setsWinner;
+        score = `${resolvedSetsLocal}-${resolvedSetsVisitante}`;
 
         if (localWon) {
             puntosPartidoLocal = FORFEIT_MATCH_POINTS.winner;
@@ -124,6 +131,8 @@ export const evaluateMatchSets = (rawSets, equipoLocalId, equipoVisitanteId, opt
         const localWon = setsLocal === 2;
         ganadorId = localWon ? equipoLocalId : equipoVisitanteId;
         perdedorId = localWon ? equipoVisitanteId : equipoLocalId;
+        resolvedSetsLocal = setsLocal;
+        resolvedSetsVisitante = setsVisitante;
         score = `${setsLocal}-${setsVisitante}`;
 
         puntosPartidoLocal = calculateMatchPoints(setsLocal, setsVisitante);
@@ -137,8 +146,8 @@ export const evaluateMatchSets = (rawSets, equipoLocalId, equipoVisitanteId, opt
         estado: 'finalizado',
         status: 'FINALIZADO',
         sets,
-        setsLocal: victoryByForfeit ? FORFEIT_MATCH_POINTS.setsWinner : setsLocal,
-        setsVisitante: victoryByForfeit ? FORFEIT_MATCH_POINTS.setsLoser : setsVisitante,
+        setsLocal: resolvedSetsLocal,
+        setsVisitante: resolvedSetsVisitante,
         puntosPartidoLocal,
         puntosPartidoVisitante,
         puntosFavor,
@@ -147,7 +156,8 @@ export const evaluateMatchSets = (rawSets, equipoLocalId, equipoVisitanteId, opt
         ganadorId,
         perdedorId,
         score,
-        victoryByForfeit
+        victoryByForfeit,
+        victory_by_forfeit: victoryByForfeit
     };
 };
 
@@ -160,6 +170,8 @@ export const applyMatchSets = (match, rawSets, options = {}) => {
 export const ResultsEngine = {
     OFFICIAL_MATCH_STATUSES,
     OFFICIAL_MATCH_POINTS,
+    FORFEIT_MATCH_POINTS,
+    isForfeitScore,
     calculateMatchPoints,
     isOfficialMatch,
     isMatchFinished,
