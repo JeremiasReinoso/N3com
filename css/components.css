@@ -1116,7 +1116,8 @@ dialog.ui-dialog[open] {
     min-width: 140px;
 }
 
-.forfeit-badge {
+.forfeit-badge,
+.normal-victory-badge {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -1124,10 +1125,19 @@ dialog.ui-dialog[open] {
     padding: 2px 8px;
     font-size: 11px;
     font-weight: 700;
-    color: #fff;
-    background: var(--status-warning);
     border-radius: var(--radius-control);
     white-space: nowrap;
+}
+
+.forfeit-badge {
+    color: #fff;
+    background: var(--status-warning);
+}
+
+.normal-victory-badge {
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
 }
 
 /* ==========================================================================
