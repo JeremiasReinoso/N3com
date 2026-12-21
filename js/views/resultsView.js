@@ -2,6 +2,7 @@ import { AppState } from '../core/state.js';
 import { escapeHtml } from '../core/escapeHtml.js';
 import { DataManager } from '../data/dataManager.js';
 import { CompetitionEngine } from '../engine/index.js';
+import { isForfeitScore } from '../engine/resultsEngine.js';
 import { downloadResultsPdf } from '../services/reportsExport.js';
 import { formatLabelFor } from './formatConfigurator.js';
 import { showToast } from '../ui/feedback.js';
@@ -148,15 +149,16 @@ export function initResultadosView(options = {}) {
 
         if (finished && !isEditingFinished) {
             const setsText = (match.sets || []).map(set => `${set.puntosLocal}–${set.puntosVisitante}`).join(' · ');
-            const forfeitBadge = match.victoryByForfeit
-                ? `<span class="forfeit-badge" title="Victoria por ausencia">⚠ Ausencia</span>`
-                : '';
+            const isForfeit = Boolean(match.victory_by_forfeit ?? match.victoryByForfeit);
+            const resultTypeBadge = isForfeit
+                ? '<span class="forfeit-badge" title="Victoria por ausencia">Victoria por ausencia</span>'
+                : '<span class="normal-victory-badge" title="Victoria normal">Victoria normal</span>';
             return `<article class="set-result-card is-finished" data-id="${escapeHtml(match.id)}">
                 <div class="result-card-top">
                     <div class="result-card-info">
                         <span class="result-meta-eyebrow is-finished">${escapeHtml(metaParts)}</span>
                         <div class="result-matchup"><strong>${escapeHtml(team(match.equipoLocalId))}</strong> <span class="vs-sep">vs</span> <strong>${escapeHtml(team(match.equipoVisitanteId))}</strong></div>
-                        <span class="result-sets-summary">Sets: ${escapeHtml(setsText)} ${forfeitBadge}</span>
+                        <span class="result-sets-summary">Sets: ${escapeHtml(setsText)} ${resultTypeBadge}</span>
                     </div>
                     <div class="result-card-right">
                         <strong class="result-final-score">${escapeHtml(formatScoreDash(match.score || `${match.setsLocal}–${match.setsVisitante}`))}</strong>
@@ -254,18 +256,14 @@ export function initResultadosView(options = {}) {
             });
             refreshPreview(card);
         }));
-        // Detecta si los sets ingresados corresponden a un posible resultado por ausencia (15-0, 15-0)
+        // Detecta si los sets ingresados corresponden a un posible resultado por ausencia (15-0, 15-0 o 0-15, 0-15)
         const isPotentialForfeit = (sets) => {
-            if (!Array.isArray(sets) || sets.length < 2) return false;
-            const firstTwo = sets.slice(0, 2);
-            return firstTwo.every(set => {
-                const local = Number(set.puntosLocal);
-                const visitante = Number(set.puntosVisitante);
-                return (local === 15 && visitante === 0) || (local === 0 && visitante === 15);
-            });
+            if (!Array.isArray(sets) || sets.length !== 2) return false;
+            if (sets.some(set => set.puntosLocal === '' || set.puntosVisitante === '')) return false;
+            return isForfeitScore(sets);
         };
 
-        // Muestra diálogo de confirmación para victoria por ausencia
+        // Muestra diálogo de confirmación obligatorio para victoria por ausencia
         const confirmForfeit = (match, sets) => {
             return new Promise((resolve) => {
                 const localTeam = teams.find(t => t.id === match.equipoLocalId)?.nombre || 'Local';
@@ -278,12 +276,12 @@ export function initResultadosView(options = {}) {
                 dialog.className = 'forfeit-dialog-overlay';
                 dialog.innerHTML = `
                     <div class="forfeit-dialog" role="dialog" aria-modal="true" aria-labelledby="forfeit-title">
-                        <h3 id="forfeit-title">¿Victoria por ausencia?</h3>
-                        <p>El resultado ingresado es <strong>2-0 (15-0, 15-0)</strong>.</p>
-                        <p>¿Este partido fue <strong>ganado por ausencia</strong> del equipo <strong>${escapeHtml(loserName)}</strong>?</p>
+                        <h3 id="forfeit-title">¿Este partido fue ganado por ausencia del equipo rival?</h3>
+                        <p>Marcador registrado: <strong>${escapeHtml(winnerName)} 2–0 ${escapeHtml(loserName)}</strong> (15–0, 15–0).</p>
+                        <p>Si seleccionás <strong>Sí</strong>, ${escapeHtml(winnerName)} recibe 3 puntos y ${escapeHtml(loserName)} recibe 0 puntos. Si seleccionás <strong>No</strong>, se registra como partido normal (3 y 1 punto).</p>
                         <div class="forfeit-dialog-actions">
-                            <button type="button" class="btn-primary" data-forfeit="true">Sí, victoria por ausencia</button>
-                            <button type="button" class="btn-secondary" data-forfeit="false">No, partido normal</button>
+                            <button type="button" class="btn-secondary" data-forfeit="false">No</button>
+                            <button type="button" class="btn-primary" data-forfeit="true">Sí</button>
                         </div>
                     </div>
                 `;
@@ -292,25 +290,26 @@ export function initResultadosView(options = {}) {
                 // Animación de entrada
                 requestAnimationFrame(() => dialog.classList.add('visible'));
 
-                const cleanup = () => {
+                let settled = false;
+                const finish = (decision) => {
+                    if (settled) return;
+                    settled = true;
+                    document.removeEventListener('keydown', onEscape);
                     dialog.classList.remove('visible');
                     setTimeout(() => dialog.remove(), 200);
+                    resolve(decision);
                 };
 
                 dialog.querySelectorAll('[data-forfeit]').forEach(btn => {
                     btn.addEventListener('click', () => {
-                        const forfeit = btn.dataset.forfeit === 'true';
-                        cleanup();
-                        resolve(forfeit);
+                        finish(btn.dataset.forfeit === 'true');
                     });
                 });
 
-                // Cerrar con Escape
+                // Cerrar con Escape cancela el guardado sin asumir respuesta
                 const onEscape = (e) => {
                     if (e.key === 'Escape') {
-                        cleanup();
-                        document.removeEventListener('keydown', onEscape);
-                        resolve(false);
+                        finish(null);
                     }
                 };
                 document.addEventListener('keydown', onEscape);
@@ -326,17 +325,22 @@ export function initResultadosView(options = {}) {
                 return { puntosLocal: localField.value, puntosVisitante: awayField.value };
             }).filter(set => set && (set.puntosLocal !== '' || set.puntosVisitante !== ''));
             
-            // Verificar si es una posible ausencia
+            // Verificar si es una posible ausencia (nunca asumir automáticamente)
             let victoryByForfeit = false;
             if (isPotentialForfeit(sets)) {
                 const match = matches.find(m => m.id === button.dataset.id);
                 if (match) {
-                    victoryByForfeit = await confirmForfeit(match, sets);
+                    const confirmed = await confirmForfeit(match, sets);
+                    if (confirmed === null) return;
+                    victoryByForfeit = confirmed;
                 }
             }
 
             try {
-                DataManager.updateMatchResult(button.dataset.id, sets, { victoryByForfeit });
+                DataManager.updateMatchResult(button.dataset.id, sets, {
+                    victoryByForfeit,
+                    victory_by_forfeit: victoryByForfeit
+                });
                 if (activeFormat.config.formatId === 'CRUCES' && DataManager.getDaySchedules(tournamentId).length > 0) {
                     const unscheduledFinal = DataManager.getMatchesByTournamentAndCategory(tournamentId, categoryId)
                         .some(m => m.phase === 'FINAL' && !m.fecha);
