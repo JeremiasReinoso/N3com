@@ -223,7 +223,8 @@ export const buildResultsPdf = ({ tournament, category, formatLabel = '', matche
                 : 'Pendiente';
             const scoreText = match.estado === 'finalizado' ? `${match.score} (${match.puntosFavor}-${match.puntosContra})` : 'Pend.';
             const winnerText = match.estado === 'finalizado' ? teamName(match.ganadorId) : '-';
-            const typeText = match.victoryByForfeit ? 'Ausencia' : 'Normal';
+            const isForfeit = Boolean(match.victory_by_forfeit ?? match.victoryByForfeit);
+            const typeText = match.estado === 'finalizado' ? (isForfeit ? 'Ausencia' : 'Normal') : '-';
             cmds.push('0.08 0.12 0.2 rg',
                 line(42, y, 8, clip(when, 17)),
                 line(130, y, 8, clip(stageText, 26)),
@@ -265,7 +266,9 @@ export const buildResultsCsv = ({ matches = [], teams = [], zones = [], phaseLab
         match.score || '',
         match.puntosFavor ?? '', match.puntosContra ?? '',
         match.ganadorId ? teamName(match.ganadorId) : '',
-        match.victoryByForfeit ? 'Ausencia' : 'Normal'
+        match.estado === 'finalizado'
+            ? (Boolean(match.victory_by_forfeit ?? match.victoryByForfeit) ? 'Victoria por ausencia' : 'Victoria normal')
+            : ''
     ]);
     return [header, ...body].map(row => row.map(esc).join(';')).join('\r\n');
 };
