@@ -35,14 +35,15 @@ const isRegularStandingMatch = match => (
     || (!match.phase && ['fase_zonas', 'cruce_especial', 'liga', 'todos_contra_todos'].includes(match.tipo))
 );
 
-export const computeMatchTablePoints = (setsWon, setsLost, pointsSystem) => {
+export const computeMatchTablePoints = (setsWon, setsLost, pointsSystem, options = {}) => {
     const ps = resolvePointsSystem(pointsSystem);
     const won = Number(setsWon);
     const lost = Number(setsLost);
+    const isForfeit = Boolean(options?.victory_by_forfeit ?? options?.victoryByForfeit ?? false);
     if (won === 2 && lost === 0) return ps.win20;
     if (won === 2 && lost === 1) return ps.win21;
     if (won === 1 && lost === 2) return ps.loss12;
-    if (won === 0 && lost === 2) return ps.loss02;
+    if (won === 0 && lost === 2) return isForfeit ? 0 : ps.loss02;
     return 0;
 };
 
@@ -70,7 +71,7 @@ const accumulateRows = (teams, matches, pointsSystem) => {
         if ((!local || !visitante) && !allowPartialInterzonal) return;
         if (!local && !visitante) return;
 
-        const isForfeit = Boolean(match.victoryByForfeit);
+        const isForfeit = Boolean(match.victory_by_forfeit ?? match.victoryByForfeit ?? false);
         let localPts, awayPts, setsLocal, setsVisitante;
 
         if (isForfeit) {
