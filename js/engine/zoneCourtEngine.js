@@ -1,8 +1,10 @@
-// Motor de asignación de canchas por ZONA (independiente de la categoría).
+// Motor de referencia de canchas por ZONA (independiente de la categoría).
 //   Zona A → Cancha 1, Zona B → Cancha 2, Zona C → Cancha 3 … (cíclico si hay más zonas que canchas).
-//   Interzonales (equipos de zonas reales distintas) → se reparten en orden de canchas (1, 2, 3 …).
-//   Sub-zonas de 2.ª fase (Z1, Z2 …) → cancha por número de sub-zona.
-//   Eliminatorias y partidos sin zona → sin restricción (el programador los balancea como siempre).
+//   Interzonales (equipos de zonas reales distintas) → referencia repartida en orden de canchas (1, 2, 3 …).
+//   Sub-zonas de 2.ª fase (Z1, Z2 …) → cancha de referencia por número de sub-zona.
+//   Eliminatorias y partidos sin zona → sin preferencia inicial.
+// La cancha devuelta actúa como criterio de referencia inicial para ordenar la asignación, nunca como
+// bloqueo rígido: el motor de distribución reparte equitativamente entre TODAS las canchas disponibles.
 // Módulo puro: no toca persistencia, resultados ni enfrentamientos.
 
 const GROUP_PHASES = new Set(['ZONAS', 'LIGA']);
