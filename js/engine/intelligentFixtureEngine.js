@@ -98,17 +98,13 @@ export const IntelligentFixtureEngine = {
         getCategoryMeta,
         settings,
         restByCategory = new Map(),
-        courtForMatch = null // (match) => courtId obligatoria (asignación por zona) o null si es libre
+        preferredCourtForMatch = null, // (match) => courtId de referencia inicial (por zona/interzonal) o null
+        courtForMatch = null // alias compatible: se trata siempre como referencia inicial blanda
     }) {
         const activeCourts = courts.filter(c => c.active !== false);
         const usableCourts = activeCourts.length ? activeCourts : courts;
-        // Si el partido tiene cancha obligatoria por zona/interzonal, sólo se evalúa esa cancha.
-        const restrictCourts = (match, ranked) => {
-            const forced = courtForMatch ? courtForMatch(match) : null;
-            if (!forced) return ranked;
-            const only = ranked.filter(court => court.id === forced);
-            return only.length ? only : ranked;
-        };
+        const resolvePreferredCourt = preferredCourtForMatch || courtForMatch;
+        const preferredIdOf = match => (resolvePreferredCourt ? (resolvePreferredCourt(match) || null) : null);
 
         const fixedLoads = new Map(usableCourts.map(c => [
             c.id,
@@ -162,7 +158,12 @@ export const IntelligentFixtureEngine = {
                 const date = dates[dIdx];
                 const timeBlocks = blocksByDate.get(date);
                 if (!timeBlocks?.length) continue;
-                const rankedCourts = restrictCourts(match, CourtDistributionEngine.rankCourtsForAssignment(usableCourts, currentLoads, targetQuotaMap));
+                const rankedCourts = CourtDistributionEngine.rankCourtsForAssignment(
+                    usableCourts,
+                    currentLoads,
+                    targetQuotaMap,
+                    preferredIdOf(match)
+                );
 
                 for (let tIdx = 0; tIdx < timeBlocks.length; tIdx += 1) {
                     const hora = timeBlocks[tIdx];
@@ -230,7 +231,12 @@ export const IntelligentFixtureEngine = {
                 const dates = preferredDatesOf(match);
                 for (const date of dates) {
                     const timeBlocks = blocksByDate.get(date) || [];
-                    const rankedCourts = restrictCourts(match, CourtDistributionEngine.rankCourtsForAssignment(usableCourts, courtLoads, targetQuotaMap));
+                    const rankedCourts = CourtDistributionEngine.rankCourtsForAssignment(
+                        usableCourts,
+                        courtLoads,
+                        targetQuotaMap,
+                        preferredIdOf(match)
+                    );
                     for (const hora of timeBlocks) {
                         for (const court of rankedCourts) {
                             const candidate = {
@@ -336,7 +342,12 @@ export const IntelligentFixtureEngine = {
                     statesVisited += 1;
 
                     const match = orderedPool[idx];
-                    const rankedCourts = restrictCourts(match, CourtDistributionEngine.rankCourtsForAssignment(usableCourts, currentLoads, targetQuotaMap));
+                    const rankedCourts = CourtDistributionEngine.rankCourtsForAssignment(
+                    usableCourts,
+                    currentLoads,
+                    targetQuotaMap,
+                    preferredIdOf(match)
+                );
                     const allContext = [...otherPlaced, ...currentDayPlaced];
 
                     for (const hora of timeBlocks) {
@@ -386,6 +397,23 @@ export const IntelligentFixtureEngine = {
                     });
                 }
             }
+        }
+
+        // PASADA 4: Rebalanceo intra-bloque de canchas para asegurar diferencia <= 1 (aprovechando TODAS las
+        // canchas disponibles) y alinear cada zona con su cancha de referencia sin alterar horarios ni descansos.
+        if (usableCourts.length > 1 && placed.length > fixedMatches.length) {
+            CourtDistributionEngine.rebalanceCourtAssignments({
+                matches: placed,
+                movableIds,
+                courts: usableCourts,
+                targetQuotaMap,
+                preferredCourtForMatch: resolvePreferredCourt,
+                blockDuration: Number(settings?.blockDuration || settings?.duracionPartido || 30)
+            });
+            courtLoads.clear();
+            usableCourts.forEach(c => {
+                courtLoads.set(c.id, placed.filter(m => m.courtId === c.id || m.cancha === c.name).length);
+            });
         }
 
         const fixedIds = new Set(fixedMatches.map(m => m.id));
